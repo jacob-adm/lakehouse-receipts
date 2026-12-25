@@ -33,7 +33,8 @@ class Project(unittest.TestCase):
 
     def git(self, *arguments, where=None):
         return subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@example.com", "-c",
-                               "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *arguments],
+                               "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c",
+                               "maintenance.auto=false", *arguments],
                               cwd=where or self.project, check=True, capture_output=True, text=True).stdout.strip()
 
     def write(self, commit=True, **files):

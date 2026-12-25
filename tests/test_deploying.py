@@ -33,8 +33,8 @@ class Shop(unittest.TestCase):
 
     def git(self, *arguments):
         subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@example.com", "-c", "commit.gpgsign=false",
-                        "-c", "core.hooksPath=/dev/null", *arguments], cwd=self.project, check=True,
-                       capture_output=True)
+                        "-c", "core.hooksPath=/dev/null", "-c", "maintenance.auto=false", *arguments],
+                       cwd=self.project, check=True, capture_output=True)
 
     def write(self, **files):
         for name, text in files.items():
