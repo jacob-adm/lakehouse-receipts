@@ -93,8 +93,7 @@ if arguments[0] == "api":
     if fault == "unread" and place.name == "main.py":
         fail("file is too large")
     if not place.exists():
-        kind = parse_qs(path.query)["format"][0]
-        place = place.with_name(place.name + (".ipynb" if kind == "JUPYTER" else ".py"))
+        place = next((p for p in (place.with_name(place.name + end) for end in (".ipynb", ".py")) if p.exists()), place)
     if not place.exists():
         fail(f"Path ({path.path}) doesn't exist.")
     data = place.read_bytes()
@@ -105,6 +104,10 @@ if arguments[0] == "api":
         data = json.dumps(book).encode()
     say({"content": base64.b64encode(data).decode()})
 what = arguments[1]
+cache = Path(os.environ.get("DATABRICKS_BUNDLE_TMP") or ".databricks/bundle")
+if os.environ.get("DATABRICKS_BUNDLE_TMP"):
+    cache = cache.resolve()
+os.chdir(next((r for r in (Path.cwd(), *Path.cwd().parents) if (r / "databricks.yml").exists()), "."))  # as the CLI
 if fault == "two hosts" and option("--target") != "prod":
     fail("no such host")
 if what == "summary":
@@ -134,7 +137,7 @@ if what == "deploy" and "--auto-approve" in arguments:
         except KeyboardInterrupt:
             fail("stopped, the lock was released")
     if fault != "nothing uploaded":
-        cache = Path(".databricks/bundle", option("--target"))
+        cache = cache / option("--target")
         (cache / "sync-snapshots").mkdir(parents=True, exist_ok=True)
         snapshot, state = cache / "sync-snapshots/a.json", home / "state/deployment.json"
         sent = json.loads(snapshot.read_text()) if snapshot.exists() else {}
@@ -146,7 +149,8 @@ if what == "deploy" and "--auto-approve" in arguments:
                 gone.unlink(missing_ok=True)
         state.parent.mkdir(exist_ok=True)
         for file in (state, cache / "deployment.json"):
-            file.write_text(json.dumps({"files": [{"local_path": n} for n in now]}))
+            file.write_text(json.dumps({"files": [
+                {"local_path": n, "is_notebook": n.endswith(".ipynb") or "notebook source" in now[n]} for n in now]}))
         snapshot.write_text(json.dumps(now))
         for name in now:
             if sent.get(name) == now[name]:

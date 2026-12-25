@@ -84,11 +84,21 @@ def libraries(thing):
     return set().union(*map(libraries, parts))
 
 
+def bundle_root(project):
+    """The folder with the bundle's settings, found as the Databricks CLI finds it."""
+    here = Path(project).resolve()
+    if os.environ.get("DATABRICKS_BUNDLE_ROOT"):
+        return (here / os.environ["DATABRICKS_BUNDLE_ROOT"]).resolve()
+    names = [f"{name}.{end}" for name in ("databricks", "bundle") for end in ("yml", "yaml")]
+    return next((r for r in (here, *here.parents) if any((r / n).is_file() for n in names)), here)
+
+
 class Bundle(Workspace):
     def __init__(self, profile, project, target=None, variables=()):
         super().__init__(profile)
         self.project, self.target, self.notes, self.where = Path(project), target, [], "unknown"
         self.options = [x for v in variables for x in ("--var", v)]
+        self.base, self.plain = bundle_root(project), set()
 
     def _cli(self, *arguments, **options):
         if arguments[0] != "bundle":  # sign in as the bundle does for this target
@@ -131,7 +141,7 @@ class Bundle(Workspace):
 
         def read(name):
             data = None
-            for candidate in (name, os.path.splitext(name)[0]):
+            for candidate in (name, *(() if name in self.plain else [os.path.splitext(name)[0]])):
                 found = objects.get(candidate)
                 if found and (candidate == name or found["object_type"] == "NOTEBOOK"):
                     kind = "JUPYTER" if name.endswith(".ipynb") else "SOURCE" if found["object_type"] == "NOTEBOOK" \
@@ -148,21 +158,22 @@ class Bundle(Workspace):
             return dict(pool.map(read, names))
 
     def uploaded(self):
-        """The names of the files that the last deployment uploaded."""
+        """The files that the last deployment uploaded, and whether each is a notebook."""
         try:
             answer = self.get("/api/2.0/workspace/export", path=self.summary["workspace"]["state_path"]
                               + "/deployment.json", format="AUTO")
         except ReadError as error:
             if "doesn't exist" in str(error) or "RESOURCE_DOES_NOT_EXIST" in str(error):
-                return set()
+                return {}
             raise
-        return {f["local_path"] for f in json.loads(content(answer)).get("files") or []}
+        return {f["local_path"]: f.get("is_notebook") for f in json.loads(content(answer)).get("files") or []}
 
     def forget_uploads(self):
         """Removes the CLI's own record of what it uploaded from here, as in a fresh checkout.
 
         With that record it skips a file that was edited in the workspace and not here."""
-        cache = Path(os.environ.get("DATABRICKS_BUNDLE_TMP") or self.project / ".databricks" / "bundle") / self.target
+        cache = self.project / (os.environ.get("DATABRICKS_BUNDLE_TMP") or self.base / ".databricks" / "bundle")
+        cache = cache / self.target
         shutil.rmtree(cache / "sync-snapshots", ignore_errors=True)
         if (cache / "deployment.json").is_file():
             (cache / "deployment.json").unlink()
@@ -176,7 +187,7 @@ class Bundle(Workspace):
         if not names:
             raise ReadError("the Databricks CLI named no file to upload")
         # With sync.paths outside the bundle's folder, names start at a folder further up.
-        here = self.project.resolve()
+        here = self.base
         self.root = next((r for r in (here, *here.parents) if all((r / n).is_file() for n in names)), None)
         if not self.root:
             raise ReadError("the files that the Databricks CLI would upload were not found")
@@ -191,7 +202,12 @@ class Bundle(Workspace):
                 built.update((os.path.basename(f), essence(f, Path(f).read_bytes())) for f in found)
         except OSError as error:
             raise ReadError(f"{error.filename} could not be read: {error.strerror}") from None
-        gone = sorted(self.uploaded() - set(names))
+        sent = self.uploaded()
+        gone = sorted(sent.keys() - set(names))
+        # A notebook has no file type in the workspace: etl may be the deleted etl.py or the new etl.ipynb.
+        taken = {os.path.splitext(n)[0] for n, d in data.items()
+                 if n.endswith(".ipynb") or b"Databricks notebook source" in d.split(b"\n", 1)[0]}
+        self.plain = {n for n in gone if not sent[n] or os.path.splitext(n)[0] in taken}
         return {"format": FORMAT, "workspace": host, "target": self.target, "folder": self.folder, "plan": plan,
                 "files": {n: digest(d) for n, d in data.items()}, "same": {n: essence(n, d) for n, d in data.items()},
                 "built": built, "gone": gone, "there": self.there(names + gone, self.folder)}
@@ -373,6 +389,7 @@ def deploy(bundle, path, code):
     old = approved(path, code)
     bundle.target = old["target"]
     now = bundle.look()
+    plain = bundle.plain
     commit = head(bundle.root)
     found = differences(old, now)
     if found:
@@ -395,7 +412,7 @@ def deploy(bundle, path, code):
     report = Report(now, bundle.notes, True)
     for name in left:
         report.add("not-as-approved", f"{name} is not as approved after the deployment", name)
-    built = old["built"]
+    built, bundle.plain = old["built"], plain
     if built and bundle.artifacts.startswith("/Volumes/"):
         bundle.notes.append(f"built files in {bundle.artifacts} were not compared")
         built = {}
