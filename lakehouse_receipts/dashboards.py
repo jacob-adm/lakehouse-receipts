@@ -47,7 +47,7 @@ def bare(text):
 def names(expression):
     """The columns that a chart's expression names, with or without backquotes."""
     quoted = re.findall(r"`((?:[^`]|``)*)`", expression)
-    rest = re.sub(r"`(?:[^`]|``)*`|'[^']*'|\"[^\"]*\"", " ", expression)
+    rest = re.sub(r"""`(?:[^`]|``)*`|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*\"""", " ", expression, flags=re.S)
     return {name.replace("``", "`") for name in quoted} | set(re.findall(r"\b\w+\b(?!\s*\()", rest))
 
 

@@ -133,7 +133,8 @@ class Dashboards(Shop):
     def test_only_a_chart_that_uses_a_calculation_is_left_out(self):
         for own, field, used in (("id", "`valid`", False), ("Revenue", "SUM(`Net Revenue`)", False), ("SUM", "SUM(`n`)", False),
                                  ("DAY", 'DATE_TRUNC("DAY", `n`)', False), ("Revenue", "SUM(Revenue)", True),
-                                 ("a`b", "`a``b`", True), ("Net Revenue", "`Net Revenue`", True)):
+                                 ("a`b", "`a``b`", True),
+                                 ("R", "CASE WHEN n = 'a\\'s' THEN R WHEN n = 'b' THEN 0 END", True), ("Net Revenue", "`Net Revenue`", True)):
             self.show(board(field=field, columns=[{"displayName": own, "expression": "1"}]))
             self.assertEqual((self.plan()[1], any(field in s["statement"] for s in self.statements()[-2:])),
                              (int(used), not used), own)
