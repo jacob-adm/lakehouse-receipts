@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1145" height="201" viewBox="0 0 1145 201" role="img" aria-label="lakehouse-receipts test">
+<title>lakehouse-receipts test</title>
+<rect x="0.5" y="0.5" width="1144" height="200" rx="8" fill="#0d1117" stroke="#30363d"/>
+<path d="M0.5 34V8.5a8 8 0 0 1 8-8h1128a8 8 0 0 1 8 8V34z" fill="#161b22"/>
+<circle cx="18" cy="17" r="6" fill="#ff5f57"/>
+<circle cx="38" cy="17" r="6" fill="#febc2e"/>
+<circle cx="58" cy="17" r="6" fill="#28c840"/>
+<text x="572.5" y="21" text-anchor="middle" fill="#8b949e" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">lakehouse-receipts test</text>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">
+<text x="18" y="62" fill="#7ee787">$ lakehouse-receipts test</text>
+<text x="18" y="82" fill="#e6edf3">tests of commit 8b2f7b6c298c, serverless environment 4, Python 3.12.3</text>
+<text x="18" y="102" fill="#e6edf3">  2 passed, 1 failed; 12.6 seconds</text>
+<text x="18" y="122" fill="#e6edf3">  high   tests/test_shop.py:23 test_price_list: FileNotFoundError: [Errno 2] No such file or directory: '/tmp/tmpk39ct3zt/tests/pric</text>
+<text x="18" y="142" fill="#e6edf3">es.csv'</text>
+<text x="18" y="162" fill="#e6edf3">  https://example.cloud.databricks.com/?o=1234567890#job/434489936725124/run/1013004357426072</text>
+<text x="18" y="182" fill="#8b949e"># exit status 1</text>
+</g></svg>

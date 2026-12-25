@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Stands in for the Databricks CLI when tests are run: keeps files in a folder and starts the real
+runner on this machine. FAULT names one thing that goes wrong."""
+import base64
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+home, fault = Path(os.environ["WORKSPACE_FOLDER"]), os.environ.get("FAULT", "")
+arguments = sys.argv[1:]
+body = json.loads(sys.stdin.read()) if "@-" in arguments else None
+with open(home / "requests", "a") as log:
+    log.write(json.dumps({"arguments": arguments, "body": {**(body or {}), "content": None}}) + "\n")
+
+
+def say(answer):
+    print(json.dumps(answer))
+    sys.exit(0)
+
+
+def fail(message):
+    print("Error: " + message, file=sys.stderr)
+    sys.exit(1)
+
+
+def place(path):
+    return home / "files" / path.replace("/Workspace", "", 1).lstrip("/")
+
+
+path = arguments[2] if arguments[0] == "api" else ""
+if arguments[:2] == ["auth", "describe"]:
+    say({"details": {"host": "https://example.cloud.databricks.com"}})
+if path.endswith("/Me"):
+    say({"userName": "ana@example.com"})
+if path.endswith("/mkdirs"):
+    place(body["path"]).mkdir(parents=True)
+    say({})
+if path.endswith("/import"):
+    if fault == "upload" and body["path"].endswith("source.zip"):
+        fail("no space")
+    data = base64.b64decode(body["content"])
+    if fault == "changed" and body["path"].endswith("source.zip"):
+        data += b"x"
+    place(body["path"]).write_bytes(data)
+    say({})
+if path.endswith("/submit"):
+    if fault == "lost answer" and not (home / "submitted").exists():
+        (home / "submitted").touch()
+        fail("connection reset")
+    (home / "body").write_text(json.dumps(body))
+    say({"run_id": 5})
+if "/runs/get" in path:
+    page = "https://example.cloud.databricks.com/?o=12#job/1/run/5"
+    if fault == "never ends" or (fault == "slow" and not (home / "asked").exists()):
+        (home / "asked").touch()
+        say({"run_id": 5, "run_page_url": page, "state": {"life_cycle_state": "RUNNING"}})
+    task = json.loads((home / "body").read_text())["tasks"][0]["spark_python_task"]
+    if fault != "crash":
+        done = subprocess.run([os.environ["PYTHON"], place(task["python_file"]), *map(place, task["parameters"])],
+                              capture_output=True, text=True)
+        (home / "log").write_text(done.stdout + done.stderr)
+    if fault == "other result":
+        result = place(task["parameters"][0]) / "result.json"
+        result.write_text(json.dumps({**json.loads(result.read_text()), "id": "another"}))
+    say({"run_id": 5, "run_page_url": page, "state": {
+        "life_cycle_state": "TERMINATED", "result_state": "FAILED" if fault == "crash" else "SUCCESS",
+        "state_message": "out of memory" if fault == "crash" else ""}})
+if "/export" in path:
+    from urllib.parse import parse_qs, urlparse
+    file = place(parse_qs(urlparse(path).query)["path"][0])
+    if not file.exists():
+        fail("RESOURCE_DOES_NOT_EXIST: " + str(file))
+    say({"content": base64.b64encode(file.read_bytes()).decode()})
+if path.endswith("/cancel"):
+    (home / "cancelled").write_text(str(body["run_id"]))
+    say({})
+if path.endswith("/delete"):
+    if fault == "delete":
+        fail("no permission")
+    if not body["recursive"] or not place(body["path"]).exists():
+        fail("RESOURCE_DOES_NOT_EXIST")
+    shutil.rmtree(place(body["path"]))
+    say({})
+fail("unexpected request " + json.dumps(arguments))

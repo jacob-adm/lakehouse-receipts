@@ -49,7 +49,7 @@ class Workspace:
         except ValueError:
             raise ReadError(f"databricks {arguments[0]} did not print JSON") from None
 
-    def get(self, path, **query):
+    def get(self, path, /, **query):
         return self._cli("api", "get", path + ("?" + urlencode(query) if query else ""))
 
     def host(self):
