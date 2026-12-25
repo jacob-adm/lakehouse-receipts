@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1145" height="521" viewBox="0 0 1145 521" role="img" aria-label="lakehouse-receipts sweep --days 7">
+<title>lakehouse-receipts sweep --days 7</title>
+<rect x="0.5" y="0.5" width="1144" height="520" rx="8" fill="#0d1117" stroke="#30363d"/>
+<path d="M0.5 34V8.5a8 8 0 0 1 8-8h1128a8 8 0 0 1 8 8V34z" fill="#161b22"/>
+<circle cx="18" cy="17" r="6" fill="#ff5f57"/>
+<circle cx="38" cy="17" r="6" fill="#febc2e"/>
+<circle cx="58" cy="17" r="6" fill="#28c840"/>
+<text x="572.5" y="21" text-anchor="middle" fill="#8b949e" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">lakehouse-receipts sweep --days 7</text>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">
+<text x="18" y="62" fill="#7ee787">$ lakehouse-receipts sweep --days 7</text>
+<text x="18" y="82" fill="#e6edf3">nightly-orders, run 513608738342236, owner ana@example.com</text>
+<text x="18" y="102" fill="#e6edf3">  repair call_api: UNKNOWN</text>
+<text x="18" y="122" fill="#e6edf3">  repair load_events: UNSAFE</text>
+<text x="18" y="142" fill="#e6edf3">  repair load_orders: UNSAFE</text>
+<text x="18" y="162" fill="#e6edf3">  repair rebuild_totals: REPEATABLE</text>
+<text x="18" y="182" fill="#e6edf3">  repair upsert_customers: REVIEW</text>
+<text x="18" y="202" fill="#e6edf3">  high   load_events appended to workspace.receipts_demo.events in 2 attempts of the same run, 200 rows in total; the same rows may </text>
+<text x="18" y="222" fill="#e6edf3">be there more than once</text>
+<text x="18" y="242" fill="#e6edf3">  high   load_events failed after appending 200 rows to workspace.receipts_demo.events; a repair runs the whole task again and can a</text>
+<text x="18" y="262" fill="#e6edf3">ppend them again</text>
+<text x="18" y="282" fill="#e6edf3">  high   load_orders failed after appending 100 rows to workspace.receipts_demo.orders; a repair runs the whole task again and can a</text>
+<text x="18" y="302" fill="#e6edf3">ppend them again</text>
+<text x="18" y="322" fill="#e6edf3">  medium upsert_customers failed after MERGE on workspace.receipts_demo.customers; whether it can run twice depends on the statement</text>
+<text x="18" y="342" fill="#e6edf3">  low    call_api failed, and none of the 4 table(s) checked holds a write by it; it may have written elsewhere</text>
+<text x="18" y="362" fill="#e6edf3">  undoes the failed task's rows: RESTORE TABLE `workspace`.`receipts_demo`.`events` TO VERSION AS OF 1</text>
+<text x="18" y="382" fill="#e6edf3">  undoes the failed task's rows: RESTORE TABLE `workspace`.`receipts_demo`.`orders` TO VERSION AS OF 1</text>
+<text x="18" y="402" fill="#e6edf3">  https://example.cloud.databricks.com/?o=1234567890#job/620753336560224/run/513608738342236</text>
+<text x="18" y="422" fill="#e6edf3"></text>
+<text x="18" y="442" fill="#e6edf3">1 run(s) with a failed task in the last 7 day(s)</text>
+<text x="18" y="462" fill="#e6edf3">  appended more than once: 1 table(s)</text>
+<text x="18" y="482" fill="#e6edf3">  tasks still failed: 2 unsafe, 1 review, 1 unknown, 1 repeatable</text>
+<text x="18" y="502" fill="#8b949e"># exit status 1</text>
+</g></svg>

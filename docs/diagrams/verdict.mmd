@@ -1,0 +1,10 @@
+flowchart TD
+    A["lakehouse-receipts repair RUN_ID"] --> B["Jobs API<br/>tasks, attempts, for-each iterations"]
+    B --> L["Lineage<br/>tables the job wrote, up to hours behind"]
+    B --> T["Table list<br/>tables changed since the run started"]
+    L & T --> H["History of each table<br/>which task attempt wrote each version"]
+    H --> V{"for each failed task,<br/>the first that applies"}
+    V -- "its appended rows are still there" --> U["UNSAFE"]
+    V -- "MERGE, UPDATE, DELETE or other change" --> R["REVIEW"]
+    V -- "no write found, or a part not checked" --> K["UNKNOWN"]
+    V -- "it only replaced data, or its rows are gone" --> P["REPEATABLE"]
