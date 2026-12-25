@@ -139,7 +139,7 @@ def plan_text(paper):
             if item["action"] != "skip":
                 lines.append(f"  {marks.get(item['action'], '~'):<3} {item['name']}: {item['action']}")
                 for change in item["changes"]:
-                    held = change.get("remote", change.get("old", "not set"))
+                    held = change.get("remote", "not set")
                     lines.append(f"        {change['field']}: {held} to {change.get('new', 'not set')}")
         for name, how in run["files"].items():
             if how != "same":
@@ -228,7 +228,7 @@ def main(argv=None):
             arguments.receipt = receipt_file
         if getattr(arguments, "save", None):
             keep_out(arguments.project, arguments.save)
-        host = workspace.open() if bundling else workspace.host()
+        host = "unknown" if bundling else workspace.host()
         inspector = Inspector(workspace)
         if testing:
             signal.signal(signal.SIGTERM, signal.default_int_handler)  # a CI system stops a job this way
@@ -255,7 +255,7 @@ def main(argv=None):
     if testing and errors:
         errors += workspace.problems
     if bundling:
-        notes = workspace.notes
+        host, notes = workspace.where, workspace.notes
     paper = receipt(arguments, host, reports, notes, errors)
     if arguments.receipt:
         try:

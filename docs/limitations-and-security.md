@@ -41,7 +41,8 @@
   by the check afterwards, not prevented.
 - **A wheel must be the same when it is built again.** Dates do not matter. A version number that
   changes with every build does, so such a bundle is refused.
-- **Files over 10 MB** cannot be read back. They are reported as not checked.
+- **Files over 10 MB** cannot be read back. They are reported as not checked. So are built files
+  that go to a volume.
 - It reads each uploaded file with one request, so a bundle with hundreds of files takes a while.
 - Files that are in the workspace folder and not in the project are not looked at.
 - Tested with CLI 1.33.0, jobs and schemas, on one trial workspace.

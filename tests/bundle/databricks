@@ -29,11 +29,24 @@ def fail(message):
     sys.exit(1)
 
 
+def bare(change):
+    """The CLI leaves out a value that is not set."""
+    return {k: v for k, v in change.items() if v is not None}
+
+
 def option(name):
     return arguments[arguments.index(name) + 1] if name in arguments else None
 
 
 def uploads():
+    outside = json.loads(Path("sync.json").read_text()) if Path("sync.json").exists() else None
+    if outside:  # sync.paths outside the bundle: names start at the folder above
+        here = Path.cwd().name
+        return sorted([f"{here}/{n}" for n in found()] + outside)
+    return found()
+
+
+def found():
     return sorted(str(p.relative_to(".")) for p in Path(".").rglob("*")
                   if p.is_file() and ".git/" not in str(p) and not str(p).startswith("dist/"))
 
@@ -48,8 +61,11 @@ def planned():
         changes = {"version_id": {"action": "skip", "old": memory["serial"], "new": memory["serial"] + 1}}
         for field in new:
             if not new[field] == old.get(field) == remote.get(field):
-                changes[field] = {"action": "update", "old": old.get(field), "new": new[field],
-                                  "remote": remote.get(field), **({"changes_id": True} if field == "name" else {})}
+                changes[field] = bare({"action": "update", "old": old.get(field), "new": new[field],
+                                       "remote": remote.get(field),
+                                       "changes_id": True if field == "name" else None})
+        for field in remote.keys() - new.keys():
+            changes[field] = bare({"action": "update", "old": old.get(field), "remote": remote[field]})
         action = "skip" if len(changes) == 1 else "recreate" if "engine" in changes else "update"
         found[name] = {"action": action, "changes": changes, "remote_state": remote,
                        **({"changes_id": True} if "name" in changes else {}),
@@ -58,6 +74,8 @@ def planned():
 
 
 if arguments[:2] == ["auth", "describe"]:
+    if fault == "two hosts" and option("--target") != "prod":
+        say({"details": {"host": "https://dev.cloud.databricks.com"}})
     say({"details": {"host": "https://" + ("other" if fault == "other host" else "example") + ".cloud.databricks.com"}})
 if arguments[0] == "api":
     path = urlparse(arguments[2])
@@ -85,12 +103,18 @@ if arguments[0] == "api":
         data = json.dumps(book).encode()
     say({"content": base64.b64encode(data).decode()})
 what = arguments[1]
+if fault == "two hosts" and option("--target") != "prod":
+    fail("no such host")
 if what == "summary":
-    say({"bundle": {"target": option("--target") or "dev"}, "artifacts": {
-        "w": {"files": [{"source": str(Path("dist/*.whl").absolute())}]}}, "workspace": {
+    say({"bundle": {"target": option("--target") or "dev"}, "artifacts": None if fault == "only a library" else {
+        "w": {"files": [{"source": str(Path("dist/*.whl").absolute())}]}} if Path("dist").exists() else None,
+        "resources": {"jobs": {"night": {"libraries": [{"whl": "./dist/a.whl"}, {"whl": "/Volumes/x/b.whl"}]}}}
+        if fault == "only a library" else {}, "workspace": {
         "host": "https://example.cloud.databricks.com", "file_path": "/Workspace" + ROOT + "/files",
-        "artifact_path": "/Workspace" + ROOT + "/artifacts"}})
+        "artifact_path": "/Volumes/a/b" if fault == "volume" else "/Workspace" + ROOT + "/artifacts"}})
 if what == "plan":
+    if fault in ("no check", "partly, no check") and (home / "deployed").exists():
+        fail("token expired")
     say(planned())
 if what == "sync" and "--dry-run" in arguments:
     print(json.dumps({"type": "start", "put": uploads()}))
@@ -108,10 +132,11 @@ if what == "deploy" and "--auto-approve" in arguments:
         shutil.rmtree(home / "files", ignore_errors=True)
         for name in uploads():
             (home / "files" / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(name, home / "files" / name)
+            shutil.copy(name if Path(name).exists() else Path("..", name), home / "files" / name)
     if fault == "another file":
         (home / "files" / "main.py").write_text("print('other')")
-    if fault == "partly":
+    (home / "deployed").touch()
+    if fault in ("partly", "partly, no check"):
         fail("quota exceeded")
     for file in Path("dist").glob("*.whl"):
         (home / "artifacts/.internal").mkdir(parents=True, exist_ok=True)

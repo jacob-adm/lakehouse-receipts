@@ -139,8 +139,55 @@ class Plan(Shop):
             ("workspace-change-overwritten",
              "jobs.night: runs was changed in the workspace to 5 and will be overwritten"),
             ("file-edited-in-workspace", "main.py in the workspace is not a version from git and will be overwritten")]))
-        self.saved.unlink()
         self.assertIn("runs: 5 to 1", self.call("plan").stdout)
+
+    def test_what_an_operator_added_or_removed_is_named(self):
+        self.deployed()
+        state = json.loads((self.home / "state.json").read_text())
+        state["remote"]["jobs.night"] = {"name": "night", "tags": {"team": "x"}}
+        (self.home / "state.json").write_text(json.dumps(state))
+        self.assertEqual(sorted(m for _, m in self.found(self.plan()[0])), [
+            "jobs.night: runs was removed in the workspace and will be set again",
+            'jobs.night: tags was changed in the workspace to {"team": "x"} and will be overwritten'])
+        self.assertIn("runs: not set to 1", self.call("plan").stdout)
+
+    def test_a_new_setting_is_no_operators_change(self):
+        self.deployed()
+        self.commit(**{"resources.json": json.dumps({"jobs.night": {**JOB["jobs.night"], "timeout": 5}})})
+        self.assertEqual(self.plan()[0]["findings"], [])
+
+    def test_a_version_made_by_a_merge_is_no_edit(self):
+        text = [f"{n}\n" for n in range(20)]
+        self.commit(**{"main.py": "".join(text)})
+        self.git("branch", "-M", "trunk")
+        for n in (1, 10, 18):
+            self.git("checkout", "-q", "-b", f"b{n}", "trunk" if n == 1 else "b1~1")
+            self.commit(**{"main.py": "".join(text[:n] + ["x\n"] + text[n + 1:])})
+        self.git("checkout", "-q", "trunk")
+        for n in (1, 10):
+            self.git("merge", "-q", "--no-ff", "-m", "x", f"b{n}")
+        self.deployed()
+        self.git("merge", "-q", "--no-ff", "-m", "x", "b18")
+        run, _ = self.plan()
+        self.assertEqual((run["files"]["main.py"], run["findings"]), ("changed", []))
+
+    def test_files_from_beside_the_bundle(self):
+        self.write(**{"etl/main.py": "1", "etl/resources.json": "{}", "etl/sync.json": '["shared/common.py"]',
+                      "shared/common.py": "1"})
+        self.git("add", "etl/main.py", "etl/resources.json", "etl/sync.json", "shared/common.py")
+        self.git("commit", "-qm", "x")
+        self.project = self.project / "etl"
+        self.deployed()
+        (self.project.parent / "shared/common.py").write_text("2")
+        run, _ = self.plan()
+        self.assertEqual((run["files"]["shared/common.py"], self.found(run)[0][0]), ("changed", "file-not-committed"))
+        self.assertEqual(self.deploy()[1].returncode, 0)
+
+    def test_a_target_on_another_workspace_than_the_default(self):
+        self.assertEqual(self.plan("--target", "prod", fault="two hosts")[1], 0)
+        run, done = self.deploy(fault="two hosts")
+        self.assertEqual((done.returncode, json.loads(done.stdout)["workspace"]),
+                         (0, "https://example.cloud.databricks.com"), done.stderr)
 
     def test_an_operators_change_that_the_project_also_makes(self):
         self.deployed()
@@ -285,6 +332,15 @@ class Deploy(Shop):
         self.assertIn("may be incomplete: Error: quota exceeded. Not as approved now: 1 resource(s) and 0 file(s)",
                       done.stderr)
 
+    def test_a_result_that_cannot_be_checked(self):
+        for fault, words in (("no check", "the plan was deployed. The result could not be checked: Error: token"),
+                             ("partly, no check", "may be incomplete: Error: quota exceeded. The result could not")):
+            self.plan()
+            _, done = self.deploy(fault=fault)
+            self.assertEqual((done.returncode, words in done.stderr), (2, True), done.stderr)
+            shutil.rmtree(self.home)
+            self.home.mkdir()
+
     def test_an_interrupt_reaches_the_deployment(self):
         for name in (signal.SIGTERM, signal.SIGINT):
             self.plan()
@@ -320,6 +376,34 @@ class Contents(Shop):
         self.plan()
         self.assertEqual(self.found(self.deploy(fault="another wheel")[0]),
                          [("not-as-approved", "a.whl in the workspace is not the approved file")])
+
+    def test_a_wheel_that_only_a_job_names(self):
+        self.commit(**{".gitignore": "dist/\n"})
+        done = self.call("plan", fault="only a library")
+        self.assertEqual((done.returncode, "not checked: ./dist/a.whl was not found" in done.stdout), (1, True))
+        self.wheel("1", 2020)
+        self.assertEqual(list(self.plan(fault="only a library")[0]["built"]), ["a.whl"])
+        self.wheel("2", 2020)
+        run, done = self.deploy(fault="only a library")
+        self.assertEqual((done.returncode, run["deployed"], len(run["findings"])), (1, False, 1))
+
+    def test_a_wheel_in_a_volume_is_not_compared(self):
+        self.commit(**{".gitignore": "dist/\n"})
+        self.wheel("1", 2020)
+        self.plan(fault="volume")
+        run, done = self.deploy(fault="volume")
+        self.assertEqual((done.returncode, run["deployed"], run["findings"], len(run["not_checked"])), (1, True, [], 1))
+
+    def test_the_packages_of_a_notebook_are_part_of_it(self):
+        def book(package):
+            return json.dumps({"cells": [], "metadata": {"application/vnd.databricks.v1+notebook": {
+                "language": "python", "environmentMetadata": {"dependencies": [package]}}}})
+        self.commit(**{"a.ipynb": book("a==1")})
+        self.deployed()
+        self.assertEqual(self.plan()[0]["files"]["a.ipynb"], "same")
+        self.write(**{"a.ipynb": book("other==2")})
+        self.assertEqual([r for r, _ in self.found(self.deploy()[0])], ["changed-since-plan"])
+        self.assertEqual(self.plan()[0]["files"]["a.ipynb"], "changed")
 
     def test_notebooks_compare_by_their_cells(self):
         def book(text):

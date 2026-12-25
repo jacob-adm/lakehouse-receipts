@@ -5,6 +5,7 @@
 the Databricks CLI apply the plan in that file.
 """
 import concurrent.futures
+import glob
 import hashlib
 import io
 import json
@@ -52,9 +53,14 @@ def essence(name, data):
     """A hash that is the same for a local file and for what the workspace gives back for it."""
     if name.endswith(".ipynb"):  # the workspace rewrites the metadata of a notebook
         try:
-            cells = [[c["cell_type"], "".join(c["source"])] for c in json.loads(data)["cells"]]
-            return fold([c for c in cells if c[1]])
-        except (ValueError, KeyError, TypeError):
+            book = json.loads(data)
+            cells = [[c["cell_type"], "".join(c["source"])] for c in book["cells"]]
+            about = (book.get("metadata") or {}).get("application/vnd.databricks.v1+notebook") or {}
+            place = about.get("environmentMetadata") or {}
+            return fold([[c for c in cells if c[1]], about.get("language") or "python",
+                         place.get("dependencies") or [], place.get("environment_version") or "",
+                         place.get("base_environment") or ""])
+        except (ValueError, KeyError, TypeError, AttributeError):
             return digest(data)
     if name.endswith((".whl", ".zip", ".jar")):  # a rebuilt archive has new dates and the same content
         try:
@@ -67,11 +73,26 @@ def essence(name, data):
     return digest(data)
 
 
+def libraries(thing):
+    """Every wheel or jar on this machine that the settings of a resource name."""
+    if isinstance(thing, str):
+        remote = thing.startswith(("/Workspace/", "/Volumes/", "dbfs:", "s3:", "abfss:", "gs:", "http:", "https:"))
+        return {thing} if thing.endswith((".whl", ".jar")) and not remote else set()
+    parts = thing.values() if isinstance(thing, dict) else thing if isinstance(thing, list) else ()
+    return set().union(*map(libraries, parts))
+
+
 class Bundle(Workspace):
     def __init__(self, profile, project, target=None, variables=()):
         super().__init__(profile)
-        self.project, self.target, self.notes = Path(project), target, []
+        self.project, self.target, self.notes, self.where = Path(project), target, [], "unknown"
         self.options = [x for v in variables for x in ("--var", v)]
+
+    def _cli(self, *arguments, **options):
+        if arguments[0] != "bundle":  # sign in as the bundle does for this target
+            options["cwd"] = self.project
+            arguments += ("--target", self.target) if self.target else ()
+        return super()._cli(*arguments, **options)
 
     def bundle(self, *arguments, **options):
         target = ["--target", self.target] if self.target else []
@@ -87,6 +108,7 @@ class Bundle(Workspace):
         there, here = (str(x).rstrip("/") for x in (place.get("host"), self.host()))
         if place.get("host") and there != here:
             raise ReadError(f"the target {self.target} is on another workspace than the sign-in; name its --profile")
+        self.where = here
         return here
 
     def listing(self, folder):
@@ -100,6 +122,8 @@ class Bundle(Workspace):
 
     def there(self, names, folder):
         """The hash of each named file as the workspace holds it now; None if it holds none."""
+        if not names:
+            return {}
         objects = {o["path"][o["path"].index(folder.replace("/Workspace", "", 1)) + len(
             folder.replace("/Workspace", "", 1)) + 1:]: o for o in self.listing(folder)}
 
@@ -129,15 +153,25 @@ class Bundle(Workspace):
         names = sorted({n for line in lines for n in line.get("put") or []})
         if not names:
             raise ReadError("the Databricks CLI named no file to upload")
-        files = {n: essence(n, (self.project / n).read_bytes()) for n in names}
+        # With sync.paths outside the bundle's folder, names start at a folder further up.
+        here = self.project.resolve()
+        self.root = next((r for r in (here, *here.parents) if all((r / n).is_file() for n in names)), None)
+        if not self.root:
+            raise ReadError("the files that the Databricks CLI would upload were not found")
+        patterns = {f["source"] for a in (self.summary.get("artifacts") or {}).values() for f in a.get("files") or []}
         built = {}
-        for artifact in (self.summary.get("artifacts") or {}).values():
-            for pattern in (f["source"] for f in artifact.get("files") or []):
-                folder, _, rest = os.path.join(self.project, pattern).rpartition(os.sep)
-                for file in Path(folder).glob(rest):
-                    built[file.name] = essence(file.name, file.read_bytes())
+        try:
+            data = {n: (self.root / n).read_bytes() for n in names}
+            for pattern in sorted(patterns | libraries(self.summary.get("resources"))):
+                found = [f for base in (self.root, here) for f in glob.glob(os.path.join(base, pattern))]
+                if not found:
+                    self.notes.append(f"{pattern} was not found on this machine")
+                built.update((os.path.basename(f), essence(f, Path(f).read_bytes())) for f in found)
+        except OSError as error:
+            raise ReadError(f"{error.filename} could not be read: {error.strerror}") from None
         return {"format": FORMAT, "workspace": host, "target": self.target, "folder": self.folder, "plan": plan,
-                "files": files, "built": built, "there": self.there(names, self.folder)}
+                "files": {n: digest(d) for n, d in data.items()}, "same": {n: essence(n, d) for n, d in data.items()},
+                "built": built, "there": self.there(names, self.folder)}
 
 
 def resources(plan):
@@ -177,7 +211,8 @@ def differences(old, new):
 
 def versions(project, name):
     """The hash of every committed version of a file."""
-    lines = git(project, "log", "--format=", "--raw", "--no-abbrev", "--no-renames", "--", name).decode().splitlines()
+    lines = git(project, "log", "--format=", "--raw", "-m", "--full-history", "--no-abbrev", "--no-renames", "--",
+                name).decode().splitlines()
     blobs = dict.fromkeys(x for line in lines for x in line.split()[2:4] if set(x) != {"0"})
     return [essence(name, git(project, "cat-file", "blob", blob)) for blob in blobs]
 
@@ -193,7 +228,7 @@ class Report:
     def done(self, commit, code):
         seen = self.seen
         here = {n: "new" if seen["there"][n] is None else "same" if seen["there"][n] == h else "changed"
-                for n, h in seen["files"].items()}
+                for n, h in seen["same"].items()}
         rank = {"high": 0, "medium": 1, "low": 2}
         return {"target": seen["target"], "commit": commit, "code": code, "deployed": self.deployed,
                 "resources": [{"name": plain(k), "action": v["action"], "changes": [
@@ -226,7 +261,7 @@ def keep_out(project, path):
 def plan(bundle, save):
     """The report of what a deployment would do. Saves what can be approved if asked to."""
     seen = bundle.look()
-    report, project, commit = Report(seen, bundle.notes, False), bundle.project, head(bundle.project)
+    report, project, commit = Report(seen, bundle.notes, False), bundle.root, head(bundle.root)
     for name, entry in resources(seen["plan"]).items():
         if entry["action"] == "delete":
             report.add("resource-deleted", f"{name} will be deleted", name)
@@ -237,9 +272,11 @@ def plan(bundle, save):
             report.add("resource-renamed", f"{name} will get another name or id: " + ", ".join(
                 k for k, v in entry["changes"].items() if v.get("changes_id")), name)
         for field, change in entry["changes"].items():
-            if "old" in change and "remote" in change and change["old"] != change["remote"] != change.get("new"):
-                report.add("workspace-change-overwritten", f"{name}: {field} was changed in the workspace to "
-                           f"{json.dumps(change['remote'])[:200]} and will be overwritten", name)
+            old, new, remote = (change.get(w) for w in VALUES)  # the CLI leaves out what is not set
+            if entry["action"] not in ("create", "delete") and (old or remote) and old != remote != new:
+                how = "removed in the workspace and will be set again" if remote is None else \
+                    f"changed in the workspace to {json.dumps(remote)[:200]} and will be overwritten"
+                report.add("workspace-change-overwritten", f"{name}: {field} was {how}", name)
     if commit == "unknown":
         bundle.notes.append("no git commit, so edits made in the workspace cannot be told from older versions")
     else:
@@ -250,7 +287,7 @@ def plan(bundle, save):
                     "--no-renames", "--", ".").decode(errors="surrogateescape").split("\0")
         base = git(project, "rev-parse", "--show-prefix").decode().strip()
         changed = [x[3:][len(base):] for x in open_ if x]
-        for name, hash_ in seen["files"].items():
+        for name, hash_ in seen["same"].items():
             if any(name == c or (c.endswith("/") and name.startswith(c)) for c in changed):
                 report.add("file-not-committed", f"{name} will be uploaded and differs from the last commit", name)
             there = seen["there"][name]
@@ -305,7 +342,8 @@ def deploy(bundle, path, code):
     """The report of one deployment. Nothing is deployed if anything differs from what was approved."""
     old = approved(path, code)
     bundle.target = old["target"]
-    now, commit = bundle.look(), head(bundle.project)
+    now = bundle.look()
+    commit = head(bundle.root)
     found = differences(old, now)
     if found:
         report = Report(now, bundle.notes, False)
@@ -313,17 +351,28 @@ def deploy(bundle, path, code):
             report.add("changed-since-plan", f"{words} since the plan was saved", "databricks.yml")
         return report.done(commit, code)
     failure = apply(bundle, old)
-    after = bundle.look()
+    try:
+        after = bundle.look()
+    except ReadError as error:
+        raise ReadError((f"the deployment failed and may be incomplete: {failure}" if failure else
+                         "the plan was deployed") + f". The result could not be checked: {error}") from None
     left = [name for name, entry in resources(after["plan"]).items() if entry["action"] != "skip"]
     if failure:
-        wrong = sum(after["there"].get(n) != h for n, h in old["files"].items())
+        wrong = sum(after["there"].get(n) != h for n, h in old["same"].items())
         raise ReadError(f"the deployment failed and may be incomplete: {failure}. Not as approved now: "
                         f"{len(left)} resource(s) and {wrong} file(s)")
     report = Report(now, bundle.notes, True)
     for name in left:
         report.add("not-as-approved", f"{name} is not as approved after the deployment", name)
-    held = {**after["there"], **bundle.there(old["built"], bundle.artifacts)}
-    for name, hash_ in {**old["files"], **old["built"]}.items():
+    built = old["built"]
+    if built and bundle.artifacts.startswith("/Volumes/"):
+        bundle.notes.append(f"built files in {bundle.artifacts} were not compared")
+        built = {}
+    try:
+        held = {**after["there"], **bundle.there(built, bundle.artifacts)}
+    except ReadError as error:
+        raise ReadError(f"the plan was deployed. The built files could not be checked: {error}") from None
+    for name, hash_ in {**old["same"], **built}.items():
         if held.get(name) not in (hash_, "unread"):
             report.add("not-as-approved", f"{name} in the workspace is not the approved file", name)
     return report.done(commit, code)
