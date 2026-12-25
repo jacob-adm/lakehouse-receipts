@@ -174,6 +174,24 @@ class Verdicts(Command):
         report = self.one([write(0, None, None, "CREATE TABLE"), write(1, "7", "71"), write(2, None, None, "RESTORE")])
         self.assertEqual(report["repair"], {"a": "unsafe"})
 
+    def test_a_restore_that_names_no_version_may_bring_rows_back(self):
+        report = self.one([write(1, "7", "71"), write(2, None, None, "TRUNCATE"), write(3, None, None, "RESTORE")])
+        self.assertEqual(report["repair"], {"a": "unsafe"})
+
+    def test_an_overwrite_that_a_later_write_followed(self):
+        mine = write(1, "7", "71", mode="Overwrite")
+        report = self.one([mine, write(2, "8", "81")])
+        self.assertEqual((self.rules(report), report["repair"]), (["repair-replaces-later-write"], {"a": "review"}))
+        self.assertEqual(self.one([mine, write(2, "8", "81", "OPTIMIZE")])["repair"], {"a": "repeatable"})
+        self.assertEqual(self.one([write(1, "8", "81"), write(2, "7", "71", mode="Overwrite")])["repair"],
+                         {"a": "repeatable"})
+
+    def test_a_table_named_in_capitals_is_one_table(self):
+        scenario = {"runs": [job_run(("a", 71, 0, "FAILED"))], "history": {"main.s.t": [write(1, "7", "71")]},
+                    "changed": ["main.s.t"]}
+        report = self.report(scenario, "repair", "7", "--table", "Main.S.T")["runs"][0]
+        self.assertEqual((report["tables_checked"], len(report["findings"])), (["main.s.t"], 1))
+
     def test_a_row_count_that_is_missing_is_not_zero(self):
         report = self.one([write(1, "7", "71", rows=None)])
         self.assertIsNone(report["findings"][0]["record"]["rows"])
@@ -190,8 +208,9 @@ class Verdicts(Command):
         run = job_run(("a", 71, 0, "FAILED"), ("b", 72, 0, "SUCCESS"), ("c", 73, 0, "SUCCESS"))
         run["tasks"][1]["depends_on"] = [{"task_key": "a"}]
         run["tasks"][2]["depends_on"] = [{"task_key": "b"}]
-        history = [write(1, "7", "71", mode="Overwrite"), write(2, "7", "73")]
-        report = self.one(history, runs=[run])
+        scenario = {"runs": [run], "changed": ["main.s.t", "main.s.u"], "history": {
+            "main.s.t": [write(1, "7", "71", mode="Overwrite")], "main.s.u": [write(1, "7", "73")]}}
+        report = self.report(scenario, "repair", "7")["runs"][0]
         self.assertEqual((self.rules(report), report["findings"][0]["record"]["task"]),
                          (["dependent-appends-again", "repeatable"], "c"))
 
@@ -367,6 +386,17 @@ class ForEach(Command):
                 "for_each_task": {"stats": {"task_run_stats": {"failed_iterations": 0}}}}
         report = self.check([write(1, self.loop, self.first)], task)
         self.assertEqual((self.rules(report), report["repair"]), (["appended-twice"], {}))
+
+
+    def test_a_loop_that_succeeded_after_the_failed_task(self):
+        loop = {**self.task, "state": {"result_state": "SUCCESS"}, "depends_on": [{"task_key": "a"}],
+                "for_each_task": {"stats": {"task_run_stats": {"failed_iterations": 0}}}}
+        run = job_run(("a", 71, 0, "FAILED"))
+        run["tasks"].append(loop)
+        history = [write(1, "7", "71", mode="Overwrite")], [write(1, self.loop, self.good)]
+        paper = self.report({"runs": [run], "history": dict(zip(("main.s.t", "main.s.u"), history)),
+                             "changed": ["main.s.t", "main.s.u"]}, "repair", "7")
+        self.assertEqual((self.rules(paper["runs"][0]), paper["exit"]), (["dependent-appends-again", "repeatable"], 1))
 
 
 class Failures(Command):

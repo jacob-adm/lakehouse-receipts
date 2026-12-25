@@ -73,7 +73,7 @@ python3 -m venv .venv
 | Result | The failed task | Repair |
 |:--|:--|:--|
 | UNSAFE | appended rows that are still in the table | appends again |
-| REVIEW | ran a MERGE, UPDATE, DELETE or another change | depends on the statement |
+| REVIEW | ran a MERGE, UPDATE, DELETE or another change, or replaced a table that was written to since | depends on the statement, or can remove the later write |
 | UNKNOWN | has no write that could be found, or part of the check was not possible | not known to be safe |
 | REPEATABLE | only replaced data, or its rows were removed since | does not add to what was found |
 

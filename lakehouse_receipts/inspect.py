@@ -10,6 +10,7 @@ RULES = {
     "appended-twice": ("high", None),
     "repair-appends-again": ("high", "unsafe"),
     "repeat-needs-review": ("medium", "review"),
+    "repair-replaces-later-write": ("medium", "review"),
     "table-not-read": ("medium", "unknown"),
     "write-not-attributed": ("medium", "unknown"),
     "target-not-checked": ("low", "unknown"),
@@ -153,8 +154,8 @@ class Inspector:
             tasks.sort(key=lambda t: t.get("attempt_number") or 0)
         task_of = {str(t["run_id"]): key for key, tasks in attempts.items() for t in tasks}
         # Iterations write under the run id of their for-each task. A repair repeats only those that
-        # failed, so what a successful iteration wrote does not count.
-        own_ids, ignored, left_failed = {run_id}, set(), {}
+        # failed, so what a successful iteration of a failed loop wrote does not count.
+        own_ids, succeeded, left_failed = {run_id}, set(), {}
         for key, tasks in attempts.items():
             for task in tasks:
                 if "iterations" not in task:
@@ -163,7 +164,7 @@ class Inspector:
                 for iteration in task["iterations"]:
                     task_of[str(iteration["run_id"])] = key
                     if state(iteration).get("result_state") == "SUCCESS":
-                        ignored.add(str(iteration["run_id"]))
+                        succeeded.add(str(iteration["run_id"]))
                 stats = (task["for_each_task"].get("stats") or {}).get("task_run_stats") or {}
                 left_failed[key] = number(stats.get("failed_iterations"))
         # A repair runs every task whose last attempt is not a success. One that never ran wrote nothing.
@@ -204,9 +205,10 @@ class Inspector:
                 notes.append(f"{name}: its history starts at version {history[0]['version']}, after the run started")
             present, by_task = standing(history), {}
             for entry in history:
+                task = task_of.get(str(entry["task_run_id"]))
                 if (str(entry["job_run_id"]) in own_ids and kind(entry) != NOTHING
-                        and str(entry["task_run_id"]) not in ignored):
-                    by_task.setdefault(task_of.get(str(entry["task_run_id"])), []).append(entry)
+                        and not (task in failed and str(entry["task_run_id"]) in succeeded)):
+                    by_task.setdefault(task, []).append(entry)
             for entry in history:
                 if (table in linked and entry["job_run_id"] is None and start <= entry["at"] <= end
                         and kind(entry) != NOTHING):
@@ -226,13 +228,14 @@ class Inspector:
                 back = restore_version(history, set(versions)) if here and task in failed else None
                 undo = None if back is None else f"RESTORE TABLE {identifier(*table)} TO VERSION AS OF {back}"
                 record = {"versions": versions, "rows": rows, "undo": undo}
-                writers = {e["task_run_id"] for e in here}
+                writers = {e["task_run_id"] for e in here if str(e["task_run_id"]) not in succeeded}
                 if task in left_failed:
                     # Each iteration that ended failed accounts for one of these. The rest were tried again.
                     if left_failed[task] is not None and len(writers) > left_failed[task]:
-                        add("appended-twice", f"iterations of {task} appended {amount} to {name} in {len(writers)} "
-                            f"failed attempts and {left_failed[task]} iteration(s) ended failed, so at least one was "
-                            "tried again; the same rows may be there more than once", task, table, **record)
+                        add("appended-twice", f"iterations of {task} appended to {name} in {len(writers)} failed "
+                            f"attempts and {left_failed[task]} iteration(s) ended failed, so at least one was tried "
+                            f"again; the loop appended {amount} in total; the same rows may be there more than "
+                            "once", task, table, **record)
                 elif len(writers) > 1:
                     add("appended-twice", f"{task} appended to {name} in {len(writers)} attempts of the same run, "
                         f"{amount} in total; the same rows may be there more than once", task, table, **record)
@@ -254,7 +257,14 @@ class Inspector:
                     add("repeat-needs-review", f"{task} {ended[task]} after {operations} on {name}; whether it can "
                         "run twice depends on the statement", task, table, versions=[e["version"] for e in review],
                         operations=operations)
-                if not appended and not review:
+                replaced = [e["version"] for e in entries if kind(e) == REPLACE]
+                own = {e["version"] for e in entries}
+                later = [e["version"] for e in history if replaced and e["version"] > max(replaced)
+                         and e["version"] not in own and kind(e) != NOTHING and e["operation"] != "RESTORE"]
+                if later:
+                    add("repair-replaces-later-write", f"{task} replaces the data in {name}, and something else wrote "
+                        f"to it since (version {later[0]}); a repair can remove that", task, table, versions=later)
+                elif not appended and not review:
                     add("repeatable", f"{task} replaces the data in {name}, so running it again does not add to it "
                         "unless it also reads that table",
                         task, table, versions=[e["version"] for e in entries])

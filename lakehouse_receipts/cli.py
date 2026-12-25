@@ -18,7 +18,7 @@ def positive(text):
 
 
 def table_name(text):
-    parts = tuple(text.split("."))
+    parts = tuple(text.lower().split("."))  # Unity Catalog keeps names in lower case
     if len(parts) != 3 or not all(parts):
         raise argparse.ArgumentTypeError("must be catalog.schema.table")
     return parts

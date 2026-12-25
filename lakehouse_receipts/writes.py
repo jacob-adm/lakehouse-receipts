@@ -44,17 +44,17 @@ def empties(entry):
 
 def standing(history):
     """The versions whose appended rows were not removed by a later RESTORE or replacement."""
-    after, current = {}, frozenset()
+    after, current, appended = {}, frozenset(), frozenset()
     for entry in history:
         operation = (entry["operation"] or "").upper()
         if operation == "RESTORE":
             target = number(entry["parameters"].get("version"))
-            if target is not None:
-                current = after.get(target, frozenset())
+            # Without a version, as when it went back to a time, any earlier row may be there again.
+            current = appended if target is None else after.get(target, frozenset())
         elif empties(entry):
             current = frozenset()
         if kind(entry) == APPEND:
-            current = current | {entry["version"]}
+            current, appended = current | {entry["version"]}, appended | {entry["version"]}
         after[entry["version"]] = current
     return current
 

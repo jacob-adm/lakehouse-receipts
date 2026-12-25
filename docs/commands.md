@@ -41,13 +41,14 @@ lists only the job runs you may view, so seeing none counts as missing.
 | `appended-twice` | high | More than one attempt of a task appended to a table, and the rows are still there. |
 | `repair-appends-again` | high | A failed task appended rows that are still there. |
 | `repeat-needs-review` | medium | A failed task ran a change that may or may not be repeatable, such as MERGE. |
+| `repair-replaces-later-write` | medium | A failed task replaced a table that something else has written to since. A repair can remove that write. |
 | `table-not-read` | medium | The history of a table that the job writes could not be read. |
 | `write-not-attributed` | medium | A version was written by this run and no task attempt matches it, or it was written during the run to a table of the job and names no job. |
 | `target-not-checked` | low | The job writes to a path, view or streaming table, which is not checked. |
 | `not-checked` | low | Something else was left out: a table that changed since the run and could not be read, a history that no longer reaches back to the run, more than 200 changed tables, a run that could not be read. |
 | `dependent-appends-again` | low | A task after the failed one succeeded and appended. A repair that also runs dependent tasks appends again. |
 | `no-write-found` | low | A failed task has no write in any table that was checked. |
-| `write-undone` | info | A failed task's rows were removed since, by RESTORE or by replacing the table. |
+| `write-undone` | info | A failed task's rows were removed since, by RESTORE to a version or by replacing the table. |
 | `repeatable` | info | A failed task only replaced data. |
 
 `appended-twice` means two appends, not proven duplicates: a task that reads new input each time

@@ -15,8 +15,8 @@
   read your code or compare rows.
 - **An overwrite is called REPEATABLE from its operation alone.** One that reads the table it
   replaces, such as `INSERT OVERWRITE t SELECT * FROM t UNION ALL ...`, adds rows each time.
-- **An append that a later overwrite or DELETE removed is still reported.** Only RESTORE, TRUNCATE
-  and replacing the table without a query count as removal.
+- **An append that a later overwrite or DELETE removed is still reported.** Only RESTORE to a
+  version, TRUNCATE and replacing the table without a query count as removal.
 - **For-each loops.** A repair ran only the failed iterations again when this was tried, so the
   writes of successful iterations are not counted. Databricks does not record which iteration a retry belongs to. A repeat is
   reported when more failed attempts left rows than iterations ended failed.
