@@ -283,6 +283,7 @@ class Install(Project):
     def setUp(self):
         super().setUp()
         (self.folder / "fake" / "pip").mkdir(parents=True)
+        (self.folder / "fake" / "pip" / "__init__.py").touch()  # or an installed pip would be used
         (self.folder / "fake" / "pip" / "__main__.py").write_text("""import os, sys
 from pathlib import Path
 Path(os.environ["WORKSPACE_FOLDER"], "pip").write_text("\\n".join(sys.argv[1:] + [os.listdir(".")[0]]))
