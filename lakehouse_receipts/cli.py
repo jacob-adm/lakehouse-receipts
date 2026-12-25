@@ -232,10 +232,10 @@ def main(argv=None):
     try:
         if bundling and arguments.receipt:
             receipt_file, arguments.receipt = arguments.receipt, None
-            keep_out(arguments.project, receipt_file)
+            keep_out(workspace.base, receipt_file)
             arguments.receipt = receipt_file
         if getattr(arguments, "save", None):
-            keep_out(arguments.project, arguments.save)
+            keep_out(workspace.base, arguments.save)
         host = "unknown" if bundling else workspace.host()
         inspector = Inspector(workspace)
         if testing:
