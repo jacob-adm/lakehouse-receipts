@@ -2,37 +2,35 @@
 
 [![Release](https://img.shields.io/github/v/release/jacob-adm/lakehouse-receipts?style=flat-square&color=0F6378&label=release)](https://github.com/jacob-adm/lakehouse-receipts/releases/latest) [![Python](https://img.shields.io/badge/python-%3E%3D3.9-0F6378?style=flat-square)](https://github.com/jacob-adm/lakehouse-receipts/blob/main/pyproject.toml) [![License](https://img.shields.io/badge/license-Apache--2.0-0F6378?style=flat-square)](https://github.com/jacob-adm/lakehouse-receipts#license) [![Tests](https://github.com/jacob-adm/lakehouse-receipts/actions/workflows/test.yml/badge.svg)](https://github.com/jacob-adm/lakehouse-receipts/actions/workflows/test.yml)
 
-Checks Databricks job runs before and after repair, runs tests on Databricks, deploys only what was
-approved, and leaves a receipt for each check.
+Check before you change something on Databricks, and keep the proof.
 
-When a Databricks job fails, a task may already have written its rows. Repairing the run starts
-that task again from the beginning, and so does an automatic retry. If the task appends, the same
-rows go in twice. Databricks
-[says so](https://docs.databricks.com/aws/en/jobs/repair-job-failures), and leaves it to you to
-find out which task wrote what.
+| Before you | Question | Command |
+|:--|:--|:--|
+| repair a failed run | Would the repair write the same rows twice? | `repair` |
+| merge a pull request | Do the tests pass where the job will run? | `test` |
+| deploy a bundle | What changes, what would be lost, and does every chart still work? | `plan` |
+| let it go live | Is it still what was approved? | `deploy` |
 
-It was measured on a trial workspace. A task that appended 100 rows and then failed left 200 rows
-after one repair. A notebook task with no retry setting was retried by Databricks on its own and
-left 20 rows instead of 10.
+`sweep` looks for damage already done: every recent run that wrote its rows twice. Each command can
+leave a receipt, a JSON file that says what was checked and what was not.
 
-lakehouse-receipts answers two questions from the table history, without changing anything:
+Each of these was measured on a trial workspace:
 
-- **Is this failed run safe to repair?** For one run, before you click repair.
-- **Which runs have already written twice?** For a whole workspace, with job, owner, table and rows.
-
-It also answers a third one, before you merge: **do the tests pass where the job will run?** `test`
-runs your pytest suite as one serverless job. A laptop hides some faults. In a comparison with
-Databricks Connect, eight tests were written whose result depends on the place, such as a package
-that was never declared or a file name in the wrong case. The laptop gave the wrong answer on seven
-of them. See
-[how it compares](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/other-tools.md#databricks-connect).
-
-The fourth: **is this deployment still what was approved?** The Databricks CLI can save a bundle plan
-and deploy it later. In a trial, code that was edited after the plan was saved ran under that plan.
-An operator's change to the job was overwritten without a word, and a plan in which only code had
-changed said that nothing would change. `plan` shows all of that, and `deploy` refuses when anything
-differs. See
-[the comparison](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/other-tools.md#databricks-cli).
+- **A repair can double your data.** When a job fails, a task may already have written its rows, and
+  a repair starts that task again from the beginning. So does an automatic retry. Databricks
+  [says so](https://docs.databricks.com/aws/en/jobs/repair-job-failures), and leaves it to you to
+  find out which task wrote what. A task that appended 100 rows and then failed left 200 rows after
+  one repair. A notebook task with no retry setting was retried on its own and left 20 rows, not 10.
+- **A laptop hides faults.** Of eight tests whose result depends on the place, such as a file name in
+  the wrong case, Databricks Connect gave the wrong answer on seven.
+  [How it compares](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/other-tools.md#databricks-connect)
+- **A saved bundle plan does not hold the code.** Code that was edited after the plan was saved ran
+  under that plan, and an operator's change to the job was overwritten without a word.
+  [The comparison](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/other-tools.md#databricks-cli)
+- **Broken dashboards deploy without an error.** The Databricks CLI published a dashboard whose query
+  names a missing column, one whose chart uses a missing field, and one with an empty chart, each
+  with exit status 0. `plan` names all three.
+  [Dashboards](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/other-tools.md#dashboards)
 
 It prints the same result format, `audit-result/1`, as the
 [suite-gate](https://github.com/jacob-adm/suite-gate) audit tools, and suite-gate can check it.
@@ -72,7 +70,7 @@ A plan for a small bundle, after an operator changed the job and a file in the w
 - The [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install), signed in. Tested with 1.33.0.
 - For `repair` and `sweep`: a SQL warehouse, tables in Unity Catalog and read access to two system tables.
 - For `test`: git, and serverless compute for jobs.
-- For `plan` and `deploy`: a bundle that uses the direct engine, which is the only one since CLI 1.20. See [For admins](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/admin.md).
+- For `plan` and `deploy`: a bundle that uses the direct engine, which is the only one since CLI 1.20. A SQL warehouse if it has dashboards. See [For admins](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/admin.md).
 
 ## Install
 
@@ -118,6 +116,11 @@ runs pytest in one serverless job, reads the results and deletes the folder.
 `plan` compares the bundle with the workspace: the resources, every file, and what somebody changed
 there. It saves all of it to one file and prints a short code. `deploy` takes the file and the code,
 compares everything again, lets the Databricks CLI apply the saved plan, and checks the result.
+
+Keep dashboards in the bundle, and launch them with these two commands instead of editing them in
+the app. `plan` then names each dataset and chart that changes, also when somebody edited the
+dashboard in the app, and tests every query. To go back to an older version, check it out from git
+and deploy it.
 
 ## Commands
 

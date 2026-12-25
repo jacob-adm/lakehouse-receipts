@@ -58,7 +58,7 @@ serverless environment. If your project depends on `pyspark`, install its other 
 
 ## plan
 
-`lakehouse-receipts plan` shows what deploying a bundle would do. It only reads.
+`lakehouse-receipts plan` shows what deploying a bundle would do. It changes nothing.
 
 | Option | Meaning |
 |:--|:--|
@@ -66,10 +66,20 @@ serverless environment. If your project depends on `pyspark`, install its other 
 | `--target NAME` | The bundle target. Default: the bundle's own default. |
 | `--var NAME=VALUE` | The value of a bundle variable. Repeatable. |
 | `--save FILE` | Save the plan to a new file, readable by you only, and print the code that approves it. In the project it would be uploaded, so it must be outside or ignored by git. The same goes for `--receipt`. |
+| `--warehouse ID` | The SQL warehouse to test dashboards with. Default: `DATABRICKS_WAREHOUSE_ID`, or the dashboard's own. |
 
 It shows each resource that would change, with the value in the workspace and the new one, and each
 file that would be new, replaced or deleted. Exit status 1 means that something needs a look before approval:
 a delete, an edit made in the workspace that would be lost, or a file that is not committed.
+
+For each dashboard in the bundle, also one that does not change, it
+
+1. names the datasets and charts that the deployment adds, removes or changes,
+2. tests each dataset and the fields of each chart with EXPLAIN, which runs nothing, using the
+   schema and the default parameter values of the dashboard,
+3. asks each dataset for one row, and reports one that has none.
+
+What it cannot test is listed as not checked, and then the exit status is not 0.
 
 ## deploy
 
@@ -80,7 +90,8 @@ a delete, an edit made in the workspace that would be lost, or a file that is no
 2. Reads the bundle and the workspace again. If a file, a built wheel, a resource, a file in the
    workspace or the target differs, it names the difference, deploys nothing and exits 1.
 3. Runs `databricks bundle deploy --plan` with the saved plan. That deletes without asking, so read
-   the plan first.
+   the plan first. If the approved plan replaces a dashboard that was edited in the workspace, it adds
+   `--force`, without which the CLI refuses.
 4. Compares the files in the workspace with the approved ones and plans once more. Exit status 0
    means that all of it is as approved. If the deployment failed, the status is 2.
 
@@ -116,6 +127,8 @@ lists only the job runs you may view, so seeing none counts as missing.
 | `resource-recreated` | high | The deployment deletes a resource and creates it again. |
 | `changed-since-plan` | high | Something differs from the approved plan. Nothing was deployed. |
 | `not-as-approved` | high | After the deployment, a file or resource is not as approved. |
+| `dashboard-broken` | high | Databricks refuses the query of a dataset or a chart. |
+| `dashboard-empty` | medium | A dataset of a dashboard returns no rows. |
 | `resource-renamed` | medium | A resource gets another name or id. |
 | `workspace-change-overwritten` | medium | A setting was changed in the workspace, and the deployment replaces it. |
 | `file-edited-in-workspace` | medium | A file in the workspace is not a version from git, and the deployment replaces it. |
@@ -149,7 +162,8 @@ differed from it), `sha256` and `files` (what was uploaded), `untracked` and `le
 not), `environment`, `count`, `deselected`, `seconds`, and `tests` with the outcome, time and
 message of each one.
 
-A run of `plan` or `deploy` has `target`, `commit`, `code`, `deployed`, `resources` with their changes,
+A run of `plan` or `deploy` has `target`, `commit`, `code`, `deployed`, `resources` with their changes
+(and for a dashboard its changed `parts`),
 `files` (each `new`, `changed`, `deleted` or `same`) and `built`.
 
 A receipt records what the tool saw. It is not signed.

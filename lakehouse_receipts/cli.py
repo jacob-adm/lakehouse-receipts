@@ -72,7 +72,9 @@ def parser():
                         help="value of a bundle variable; repeatable")
     planned = commands.add_parser("plan", parents=[signed_in, results, bundle], help="what would a bundle deployment "
                                   "change?", description="Shows the resources, the files and what would be "
-                                  "overwritten. It only reads.")
+                                  "overwritten, and tests the queries of its dashboards. It only reads.")
+    planned.add_argument("--warehouse", metavar="ID", help="SQL warehouse to test dashboards with (default: "
+                         "DATABRICKS_WAREHOUSE_ID, or the dashboard's own)")
     planned.add_argument("--target", metavar="NAME", help="bundle target (default: the bundle's own default)")
     planned.add_argument("--save", metavar="FILE", help="save the plan to a new file and print the code to approve it")
     deployed = commands.add_parser("deploy", parents=[signed_in, results, bundle], help="deploy one approved plan",
@@ -147,7 +149,11 @@ def plan_text(paper, arguments):
         for item in run["resources"]:
             if item["action"] != "skip":
                 lines.append(f"  {marks.get(item['action'], '~'):<3} {item['name']}: {item['action']}")
+                lines += [f"        {({'added': '+', 'removed': '-'}).get(p['how'], '~')} {p['part']}: {p['how']}"
+                          for p in item.get("parts", [])]
                 for change in item["changes"]:
+                    if "parts" in item and change["field"].startswith(("serialized_", "etag")):
+                        continue
                     held = change.get("remote", "not set")
                     lines.append(f"        {change['field']}: {held} to {change.get('new', 'not set')}")
         for name, how in run["files"].items():
@@ -223,7 +229,7 @@ def main(argv=None):
     bundling = arguments.command in ("plan", "deploy")
     if bundling:
         workspace = Bundle(arguments.profile, arguments.project, getattr(arguments, "target", None),
-                           arguments.variables)
+                           arguments.variables, getattr(arguments, "warehouse", None))
     else:
         workspace = Bench(arguments.profile) if testing else Workspace(arguments.profile, arguments.warehouse)
     if arguments.command == "access":

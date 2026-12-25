@@ -47,11 +47,19 @@
 - Files in the workspace folder that no deployment uploaded are not looked at.
 - `deploy` first removes two cache files of the Databricks CLI, `sync-snapshots` and `deployment.json` in
   `.databricks/bundle/TARGET`. With them, the CLI skips a file that was edited in the workspace only.
-- Tested with CLI 1.33.0, jobs and schemas, on one trial workspace.
+- **A dashboard is tested as you**, with your permissions and its default parameter values. A viewer
+  can have others. A dataset whose table is made by the same bundle is reported until that table exists.
+- **Not tested in a dashboard**, and listed as not checked: datasets with a range or several values
+  in a parameter, or without a query of their own, charts on calculations kept in the dashboard, and
+  queries that take more than 50 seconds. A chart that works can still show wrong numbers.
+- With `--force`, an edit of a dashboard in the seconds between the last comparison and the
+  deployment is overwritten.
+- Tested with CLI 1.33.0, jobs, schemas and dashboards, on one trial workspace.
 
 ## Security
 
-- `repair`, `sweep`, `plan` and `access` send only GET requests and SQL statements that start with SELECT, and
+- `repair`, `sweep`, `plan` and `access` send only GET requests and SQL statements that start with SELECT
+  or EXPLAIN, and
   the tests check every request. Queries run as you, and appear in the query history.
 - It stores no credentials. The Databricks CLI holds the sign-in.
 - Names from the workspace are quoted in SQL and printed without control characters.
@@ -63,6 +71,8 @@
 - `deploy` runs `databricks bundle deploy --plan` and sends nothing else that writes.
 - A saved plan holds the settings of the resources. If a variable in them is a secret, so is the file:
   keep it out of git and out of public artifacts. Receipts hold the old and new value of each change.
+- `plan` runs the first row of each dashboard query as you, with whatever functions it calls. Do not
+  run it on a bundle from someone you do not trust.
 - `plan` and `deploy` run the build commands in `databricks.yml`, as the Databricks CLI does.
 - What a test prints stays in the output of the run on Databricks. Its failure message, which can hold
   data, is also in the receipt.

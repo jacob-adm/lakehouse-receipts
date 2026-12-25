@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Reads from a Databricks workspace through the Databricks CLI, which holds the sign-in.
 
-Only two kinds of request leave this module: GET, and a SQL statement that starts with SELECT.
+Only two kinds of request leave this module: GET, and a SQL statement that starts with SELECT or
+EXPLAIN.
 """
 import base64
 import json
@@ -13,6 +14,10 @@ from urllib.parse import quote, urlencode
 
 class ReadError(Exception):
     """Something could not be read. It is reported and never counts as a clean result."""
+
+
+class QueryError(ReadError):
+    """Databricks refused a SQL statement, and says why."""
 
 
 def identifier(*parts):
@@ -29,6 +34,7 @@ class Workspace:
     def __init__(self, profile=None, warehouse=None, timeout=300):
         self.profile = profile
         self.timeout = timeout
+        self.ready_ones = set()
         self._warehouse = warehouse or os.environ.get("DATABRICKS_WAREHOUSE_ID")
 
     def _cli(self, *arguments, body=None, cwd=None, lines=False):
@@ -70,14 +76,35 @@ class Workspace:
             self._warehouse = found[0]["id"]
         return self._warehouse
 
-    def select(self, statement, **values):
-        """The rows of one SELECT, as dictionaries of strings and None."""
-        if not statement.startswith("SELECT "):
-            raise ValueError("only SELECT is allowed")
-        answer = self._cli("api", "post", "/api/2.0/sql/statements", body={
-            "warehouse_id": self.warehouse(), "statement": statement, "wait_timeout": "50s",
-            "parameters": [{"name": k, "value": str(v), "type": "INT" if isinstance(v, int) else "STRING"}
-                           for k, v in values.items()]})
+    def ready(self, warehouse=None):
+        """The warehouse to use, started. The one named on the command line comes first."""
+        warehouse = self._warehouse or warehouse or self.warehouse()
+        if warehouse not in self.ready_ones:
+            self._finished(self._send("SELECT 1", warehouse, []))
+            self.ready_ones.add(warehouse)
+        return warehouse
+
+    def ask(self, statement, warehouse, parameters, catalog=None, schema=None):
+        """The first rows of someone else's query, or the error. It is cancelled after 50 seconds."""
+        if not statement.startswith(("SELECT ", "EXPLAIN ")):
+            raise ValueError("only SELECT and EXPLAIN are allowed")
+        answer = self._send(statement, warehouse, parameters, on_wait_timeout="CANCEL",
+                            **({"catalog": catalog} if catalog else {}), **({"schema": schema} if schema else {}))
+        if answer["status"]["state"] == "CANCELED":
+            raise ReadError("a query took more than 50 seconds")
+        rows = (self._finished(answer).get("result") or {}).get("data_array") or []
+        # An EXPLAIN of a query that cannot run succeeds, and has the error where the plan would be.
+        if statement.startswith("EXPLAIN ") and not (rows and str(rows[0][0]).startswith("== Physical Plan ==")):
+            said = "\n".join(str(row[0]) for row in rows).strip()
+            raise QueryError(next((x for x in said.splitlines() if x.startswith("[")), said.partition("\n")[0]
+                                  or "EXPLAIN gave no plan"))
+        return rows
+
+    def _send(self, statement, warehouse, parameters, **more):
+        return self._cli("api", "post", "/api/2.0/sql/statements", body={
+            "warehouse_id": warehouse, "statement": statement, "wait_timeout": "50s", "parameters": parameters, **more})
+
+    def _finished(self, answer):
         path = "/api/2.0/sql/statements/" + quote(str(answer.get("statement_id")), safe="")
         until = time.monotonic() + self.timeout
         while answer["status"]["state"] in ("PENDING", "RUNNING"):
@@ -86,8 +113,17 @@ class Workspace:
             time.sleep(2)
             answer = self.get(path)
         if answer["status"]["state"] != "SUCCEEDED":
-            message = answer["status"].get("error", {}).get("message") or answer["status"]["state"]
-            raise ReadError(message.splitlines()[0])
+            message = (answer["status"].get("error") or {}).get("message") or answer["status"]["state"]
+            raise QueryError(message.strip().splitlines()[0])
+        return answer
+
+    def select(self, statement, **values):
+        """The rows of one SELECT, as dictionaries of strings and None."""
+        if not statement.startswith("SELECT "):
+            raise ValueError("only SELECT is allowed")
+        answer = self._finished(self._send(statement, self.warehouse(), [
+            {"name": k, "value": str(v), "type": "INT" if isinstance(v, int) else "STRING"} for k, v in values.items()]))
+        path = "/api/2.0/sql/statements/" + quote(str(answer.get("statement_id")), safe="")
         if answer["manifest"].get("truncated"):
             raise ReadError("a query result was cut off by Databricks")
         columns = [c["name"] for c in answer["manifest"]["schema"]["columns"]]
