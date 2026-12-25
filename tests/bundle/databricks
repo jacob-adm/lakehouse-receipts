@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Stands in for the Databricks CLI when bundles are deployed: a small workspace in a folder.
+
+The project's resources.json plays the part of the resources in databricks.yml. FAULT names one thing
+that goes wrong."""
+import base64
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+home, fault, arguments = Path(os.environ["WORKSPACE_FOLDER"]), os.environ.get("FAULT", ""), sys.argv[1:]
+ROOT = "/Users/ana@example.com/.bundle/shop"
+with open(home / "requests", "a") as log:
+    log.write(json.dumps(arguments) + "\n")
+memory = json.loads((home / "state.json").read_text()) if (home / "state.json").exists() else {
+    "serial": 0, "state": {}, "remote": {}}
+
+
+def say(answer):
+    print(json.dumps(answer))
+    sys.exit(0)
+
+
+def fail(message):
+    print("Error: " + message, file=sys.stderr)
+    sys.exit(1)
+
+
+def option(name):
+    return arguments[arguments.index(name) + 1] if name in arguments else None
+
+
+def uploads():
+    return sorted(str(p.relative_to(".")) for p in Path(".").rglob("*")
+                  if p.is_file() and ".git/" not in str(p) and not str(p).startswith("dist/"))
+
+
+def planned():
+    wanted, found = json.loads(Path("resources.json").read_text()), {}
+    for name in wanted.keys() | memory["state"].keys():
+        new, old, remote = (x.get(name) for x in (wanted, memory["state"], memory["remote"]))
+        if new is None or old is None:
+            found[name] = {"action": "delete"} if new is None else {"action": "create", "new_state": {"value": new}}
+            continue
+        changes = {"version_id": {"action": "skip", "old": memory["serial"], "new": memory["serial"] + 1}}
+        for field in new:
+            if not new[field] == old.get(field) == remote.get(field):
+                changes[field] = {"action": "update", "old": old.get(field), "new": new[field],
+                                  "remote": remote.get(field), **({"changes_id": True} if field == "name" else {})}
+        action = "skip" if len(changes) == 1 else "recreate" if "engine" in changes else "update"
+        found[name] = {"action": action, "changes": changes, "remote_state": remote,
+                       **({"changes_id": True} if "name" in changes else {}),
+                       **({} if action == "skip" else {"new_state": {"value": new}})}
+    return {"lineage": "a", "serial": memory["serial"], "plan": {"resources." + k: v for k, v in found.items()}}
+
+
+if arguments[:2] == ["auth", "describe"]:
+    say({"details": {"host": "https://" + ("other" if fault == "other host" else "example") + ".cloud.databricks.com"}})
+if arguments[0] == "api":
+    path = urlparse(arguments[2])
+    asked = parse_qs(path.query)["path"][0].replace("/Workspace", "", 1)
+    place = home / asked[len(ROOT) + 1:]
+    if arguments[1] != "get":
+        fail("unexpected request")
+    if path.path.endswith("/list"):
+        if not place.exists():
+            fail(f"Path ({asked}) doesn't exist.")
+        say({"objects": [{"path": f"{asked}/{p.stem if notebook(p) else p.name}", "object_type":
+                          "DIRECTORY" if p.is_dir() else "NOTEBOOK" if notebook(p) else "FILE"}
+                         for notebook in [lambda p: p.is_file() and (p.suffix == ".ipynb" or p.read_bytes().startswith(
+                             b"# Databricks notebook source"))] for p in sorted(place.iterdir())]})
+    if fault == "unread" and place.name == "main.py":
+        fail("file is too large")
+    if not place.exists():
+        kind = parse_qs(path.query)["format"][0]
+        place = place.with_name(place.name + (".ipynb" if kind == "JUPYTER" else ".py"))
+    data = place.read_bytes()
+    if place.suffix == ".ipynb":  # what the workspace does to a notebook
+        book = json.loads(data)
+        for cell in book["cells"]:
+            cell.update(metadata={"nuid": "x"}, execution_count=0)
+        data = json.dumps(book).encode()
+    say({"content": base64.b64encode(data).decode()})
+what = arguments[1]
+if what == "summary":
+    say({"bundle": {"target": option("--target") or "dev"}, "artifacts": {
+        "w": {"files": [{"source": str(Path("dist/*.whl").absolute())}]}}, "workspace": {
+        "host": "https://example.cloud.databricks.com", "file_path": "/Workspace" + ROOT + "/files",
+        "artifact_path": "/Workspace" + ROOT + "/artifacts"}})
+if what == "plan":
+    say(planned())
+if what == "sync" and "--dry-run" in arguments:
+    print(json.dumps({"type": "start", "put": uploads()}))
+    say({"type": "complete"})
+if what == "deploy" and "--auto-approve" in arguments:
+    plan = json.loads(Path(option("--plan")).read_text())
+    if fault == "slow":
+        import time
+        (home / "deploying").touch()
+        try:
+            time.sleep(20)
+        except KeyboardInterrupt:
+            fail("stopped, the lock was released")
+    if fault != "nothing uploaded":
+        shutil.rmtree(home / "files", ignore_errors=True)
+        for name in uploads():
+            (home / "files" / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(name, home / "files" / name)
+    if fault == "another file":
+        (home / "files" / "main.py").write_text("print('other')")
+    if fault == "partly":
+        fail("quota exceeded")
+    for file in Path("dist").glob("*.whl"):
+        (home / "artifacts/.internal").mkdir(parents=True, exist_ok=True)
+        shutil.copy(file, home / "artifacts/.internal" / file.name)
+        if fault == "another wheel":
+            (home / "artifacts/.internal" / file.name).write_bytes(b"other")
+    for key, entry in plan["plan"].items():
+        name = key.partition(".")[2]
+        if fault == "ignored resource":
+            continue
+        if entry["action"] == "delete":
+            del memory["state"][name], memory["remote"][name]
+        elif entry["action"] != "skip":
+            memory["state"][name] = memory["remote"][name] = entry["new_state"]["value"]
+    memory["serial"] += 1
+    (home / "state.json").write_text(json.dumps(memory))
+    sys.exit(0)
+fail("unexpected request " + json.dumps(arguments))

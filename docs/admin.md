@@ -16,6 +16,13 @@ Run it as a service principal or a user with:
 and a package index that the job can reach. It runs the project's code as the person or service
 principal that is signed in, and leaves one one-time run in the run history.
 
+`plan` needs to read the bundle's folder and its resources. `deploy` needs what
+`databricks bundle deploy` needs, and nothing more.
+
+To use them in CI: run `plan --save` in one job and keep the file as an artifact, let a person read the
+output and approve, then run `deploy` in a second job on the same commit. Fetch the whole git history
+in the first one, or an older version of a file can look like an edit made in the workspace.
+
 `repair` and `sweep` read table history, not rows. Databricks has no narrower grant for that than read access to
 the table, so give it to a principal you trust with the data.
 

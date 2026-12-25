@@ -41,6 +41,29 @@ differed. A clean Linux machine in CI would also find several of them.
 
 ## Databricks CLI
 
+### Bundles
+
+`databricks bundle plan -o json` saves a plan, and `databricks bundle deploy --plan` applies it. The
+best way to use them is to save the plan in CI, let a person approve it, and deploy it from a clean
+checkout of the same commit. `deploy` uses the same two commands and adds the comparison.
+
+Six situations were tried on a trial workspace with CLI 1.33.0 and a bundle with one job:
+
+| After the plan was saved, or before it | Saved plan, same folder | Saved plan, clean checkout | `plan` and `deploy` |
+|:--|:--|:--|:--|
+| A source file is edited | the edited code ran | approved code | refused |
+| A setting in the bundle is edited | approved setting | approved setting | refused |
+| An operator changes the job in the workspace | not tried | overwritten, no message | refused |
+| An operator had edited an uploaded file | not tried | overwritten, no message | shown in the plan |
+| Only code changed | "0 to change" | "0 to change" | shown in the plan |
+| A wheel is built again | same content | same content | same content |
+
+If your team deploys only from CI, from a clean checkout, and nobody edits in the workspace, the
+Databricks CLI is enough. A [change to the CLI](https://github.com/databricks/cli/pull/8877) that shows
+changed files in the plan was open on 25 December 2026.
+
+### Repairing a run
+
 Check first, and repair only when nothing was found:
 
 ```sh

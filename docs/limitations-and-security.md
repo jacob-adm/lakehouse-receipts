@@ -33,9 +33,22 @@
   creates in your catalog stays there.
 - **A test can lie.** The results come from the process that ran the project's code.
 
+## Limitations of `plan` and `deploy`
+
+- **The code ties an approval to a plan. It does not prove who approved.** Anyone who can read the
+  output can use it. Who may deploy is decided by the permissions in Databricks.
+- **A short gap remains** between the last comparison and the deployment. What changes in it is found
+  by the check afterwards, not prevented.
+- **A wheel must be the same when it is built again.** Dates do not matter. A version number that
+  changes with every build does, so such a bundle is refused.
+- **Files over 10 MB** cannot be read back. They are reported as not checked.
+- It reads each uploaded file with one request, so a bundle with hundreds of files takes a while.
+- Files that are in the workspace folder and not in the project are not looked at.
+- Tested with CLI 1.33.0, jobs and schemas, on one trial workspace.
+
 ## Security
 
-- `repair`, `sweep` and `access` send only GET requests and SQL statements that start with SELECT, and
+- `repair`, `sweep`, `plan` and `access` send only GET requests and SQL statements that start with SELECT, and
   the tests check every request. Queries run as you, and appear in the query history.
 - It stores no credentials. The Databricks CLI holds the sign-in.
 - Names from the workspace are quoted in SQL and printed without control characters.
@@ -44,6 +57,10 @@
 - A user name or password inside an address given to `--install` is left out of the receipt and the
   messages. It is in the uploaded folder until that is deleted, and other forms of secret are not
   recognised, so prefer an index that needs none.
+- `deploy` runs `databricks bundle deploy --plan` and sends nothing else that writes.
+- A saved plan holds the settings of the resources. If a variable in them is a secret, so is the file:
+  keep it out of git and out of public artifacts. Receipts hold the old and new value of each change.
+- `plan` and `deploy` run the build commands in `databricks.yml`, as the Databricks CLI does.
 - What a test prints stays in the output of the run on Databricks. Its failure message, which can hold
   data, is also in the receipt.
 - Receipts name jobs, owners and tables. Keep them out of public places.

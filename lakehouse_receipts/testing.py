@@ -40,7 +40,7 @@ def git(folder, *arguments):
         raise ReadError("git is not on PATH") from None
     if done.returncode:
         raise ReadError(f"{folder} is not a readable git repository: "
-                        + done.stderr.decode(errors="replace").strip().splitlines()[-1])
+                        + (done.stderr.decode(errors="replace").strip().splitlines() or ["no message"])[-1])
     return done.stdout
 
 
@@ -137,7 +137,8 @@ class Bench(Workspace):
             state = run.get("state") or {}
             if state.get("result_state") != "SUCCESS":
                 raise ReadError(f"the run ended as {state.get('result_state') or state.get('life_cycle_state')} "
-                                f"without a result: {state.get('state_message') or 'no message'} {run.get('run_page_url')}")
+                                f"without a result: {state.get('state_message') or 'no message'} "
+                                f"{run.get('run_page_url')}")
             try:
                 found = self.get("/api/2.0/workspace/export", path=f"{folder}/result.json", format="AUTO")
             except ReadError as error:
