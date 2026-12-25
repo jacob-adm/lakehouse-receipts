@@ -9,7 +9,8 @@ import re
 
 from lakehouse_receipts.workspace import QueryError, ReadError, identifier
 
-ROWS = re.compile(r"(\s|--[^\n]*\n|/\*.*?\*/|\()*(select|with|from|values|table)\b", re.I | re.S)
+ROWS = re.compile(r"(\s|--[^\n]*\n|/\*(?:[^*]|\*(?!/))*\*/|\()*(select|with|from|values|table)\b", re.I)
+END = re.compile(r";\s*(?:--[^\n'\"]*(?:\n\s*|$))*$")  # a semicolon, and comments after it
 ONLY_IN_THE_APP = "associative_filter_predicate_group"  # a column that only the dashboard itself knows
 
 
@@ -23,7 +24,7 @@ def parsed(text):
 
 
 def query(dataset):
-    return ("".join(dataset.get("queryLines") or []) or dataset.get("query") or "").strip().rstrip(";").rstrip()
+    return END.sub("", ("".join(dataset.get("queryLines") or []) or dataset.get("query") or "").strip()).rstrip()
 
 
 def widgets(board):
@@ -123,7 +124,7 @@ class Tester:
         except QueryError as error:
             self.fails(what, error, complete=complete)
             return  # every chart on it fails for the same reason
-        own = [str(c.get(k)) for c in dataset.get("columns") or [] for k in ("name", "displayName") if c.get(k)]
+        own = [identifier(str(c.get(k))) for c in dataset.get("columns") or [] for k in ("name", "displayName") if c.get(k)]
         for name, asked in charts:
             fields = [f for f in asked.get("fields") or [] if ONLY_IN_THE_APP not in f["expression"]]
             if any("measure(" in f["expression"].lower() or any(o in f["expression"] for o in own) for f in fields):

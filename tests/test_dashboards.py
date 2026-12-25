@@ -129,6 +129,21 @@ class Dashboards(Shop):
         self.assertEqual((status, run["findings"], len(run["not_checked"])), (1, [], 1))
         self.assertIn("NOT_A_CONSTANT_STRING", run["not_checked"][0])
 
+    def test_a_calculation_with_a_short_name(self):
+        self.show(board("select valid, n from sales", "`valid`", columns=[{"displayName": "id", "expression": "1"}]))
+        self.assertEqual(self.plan()[1], 0)
+        self.assertIn("`valid`", self.statements()[2]["statement"])
+
+    def test_comments_around_a_query(self):
+        for text, sent in (("select n from t;\n-- done\n-- twice", "select n from t"), ("select n from t ; ", "select n from t"),
+                           ("select '; -- no' as n", "select '; -- no' as n"),
+                           ("/* a */ " * 40 + "-- b\n(select 1 as n)", "/* a */ " * 40 + "-- b\n(select 1 as n)")):
+            self.show(board(text))
+            self.assertEqual(self.plan()[1], 0)
+            self.assertEqual(self.statements()[-1]["statement"], f"SELECT 1 FROM ({sent}\n) LIMIT 1")
+        self.show(board("/* a */ " * 40 + "describe x"))
+        self.assertIn("it is not a SELECT", self.plan()[0]["not_checked"][0])
+
     def test_a_count_of_rows(self):
         self.show(board(field="COUNT(`*`)", disaggregated=False))
         self.assertEqual(self.plan()[1], 0)
