@@ -103,6 +103,7 @@ class Dashboards(Shop):
                 (board(**declared(complexType="MULTI")), "a range or several values"),
                 (board(field="BIN_FLOOR(`n`, 5)", disaggregated=False), "could not be tested: [UNRESOLVED_ROUTINE]"),
                 (board(field="MEASURE(`x`)"), "a calculation kept in the dashboard"),
+                (board(field="SUM(x)", columns=[{"displayName": "x", "expression": "1"}]), "a calculation kept"),
                 (board(field="`x`", columns=[{"displayName": "x", "expression": "1"}]), "a calculation kept")):
             self.show(thing)
             run, status = self.plan()
@@ -135,14 +136,20 @@ class Dashboards(Shop):
         self.assertIn("`valid`", self.statements()[2]["statement"])
 
     def test_comments_around_a_query(self):
-        for text, sent in (("select n from t;\n-- done\n-- twice", "select n from t"), ("select n from t ; ", "select n from t"),
-                           ("select '; -- no' as n", "select '; -- no' as n"),
-                           ("/* a */ " * 40 + "-- b\n(select 1 as n)", "/* a */ " * 40 + "-- b\n(select 1 as n)")):
+        many = "/* a */ " * 40
+        for text, sent in (
+                ("select n from t;\n-- done\n-- twice", "select n from t"), ("select n from t;; ;", "select n from t"),
+                ("select n from t\n/* where n > 1;\n-- and don't */", "select n from t"),
+                ("select '; -- no' as n, `a;--b`, \"/*\" from t", "select '; -- no' as n, `a;--b`, \"/*\" from t"),
+                ("select 'it\\'s -- x' as n, 4/2-1", "select 'it\\'s -- x' as n, 4/2-1"),
+                ("/* a /* b */ c */ select n from t", "select n from t"), (many + "-- b\n(select 1 as n)", "(select 1 as n)")):
             self.show(board(text))
             self.assertEqual(self.plan()[1], 0)
+            self.assertEqual(self.statements()[-3]["statement"], "EXPLAIN " + text.strip())
             self.assertEqual(self.statements()[-1]["statement"], f"SELECT 1 FROM ({sent}\n) LIMIT 1")
-        self.show(board("/* a */ " * 40 + "describe x"))
-        self.assertIn("it is not a SELECT", self.plan()[0]["not_checked"][0])
+        for text in (many + "describe x", "/* select 1"):
+            self.show(board(text))
+            self.assertIn("it is not a SELECT", self.plan()[0]["not_checked"][0])
 
     def test_a_count_of_rows(self):
         self.show(board(field="COUNT(`*`)", disaggregated=False))

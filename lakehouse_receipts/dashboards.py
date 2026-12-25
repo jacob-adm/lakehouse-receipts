@@ -9,8 +9,9 @@ import re
 
 from lakehouse_receipts.workspace import QueryError, ReadError, identifier
 
-ROWS = re.compile(r"(\s|--[^\n]*\n|/\*(?:[^*]|\*(?!/))*\*/|\()*(select|with|from|values|table)\b", re.I)
-END = re.compile(r";\s*(?:--[^\n'\"]*(?:\n\s*|$))*$")  # a semicolon, and comments after it
+ROWS = re.compile(r"[\s(]*(select|with|from|values|table)\b", re.I)
+PIECE = re.compile(r"""(--[^\n]*|/\*)|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`|[^-/'"`]+|.""", re.S)
+MARK = re.compile(r"/\*|\*/")
 ONLY_IN_THE_APP = "associative_filter_predicate_group"  # a column that only the dashboard itself knows
 
 
@@ -24,7 +25,23 @@ def parsed(text):
 
 
 def query(dataset):
-    return END.sub("", ("".join(dataset.get("queryLines") or []) or dataset.get("query") or "").strip()).rstrip()
+    return ("".join(dataset.get("queryLines") or []) or dataset.get("query") or "").strip()
+
+
+def bare(text):
+    """A query without comments and without semicolons at the end, so that it can stand in brackets."""
+    kept, at = [], 0
+    while at < len(text):
+        piece = PIECE.match(text, at)
+        at, comment = piece.end(), piece.group(1)
+        kept.append(" " if comment else piece.group())
+        depth = int(comment == "/*")
+        while depth:  # comments can be nested
+            mark = MARK.search(text, at)
+            if not mark:
+                return text
+            at, depth = mark.end(), depth + (1 if mark.group() == "/*" else -1)
+    return "".join(kept).strip().rstrip("; \t\r\n")
 
 
 def widgets(board):
@@ -111,7 +128,8 @@ class Tester:
             self.broken.append(f"{what} does not work: {words}")
 
     def dataset(self, dataset, charts):
-        what, text = dataset_title(dataset), query(dataset)
+        what, whole = dataset_title(dataset), query(dataset)
+        text = bare(whole)
         sent, complete = values(dataset)
         if not ROWS.match(text) or sent is None:
             why = "it has no query" if not text else "it has a parameter with a range or several values" \
@@ -120,14 +138,14 @@ class Tester:
                               f"were not tested: {why}")
             return
         try:
-            self.ask("EXPLAIN " + text, dataset, sent)
+            self.ask("EXPLAIN " + whole, dataset, sent)
         except QueryError as error:
             self.fails(what, error, complete=complete)
             return  # every chart on it fails for the same reason
-        own = [identifier(str(c.get(k))) for c in dataset.get("columns") or [] for k in ("name", "displayName") if c.get(k)]
+        own = [re.compile(rf"(?<!\w){re.escape(str(c[k]))}(?!\w)") for c in dataset.get("columns") or [] for k in ("name", "displayName") if c.get(k)]
         for name, asked in charts:
             fields = [f for f in asked.get("fields") or [] if ONLY_IN_THE_APP not in f["expression"]]
-            if any("measure(" in f["expression"].lower() or any(o in f["expression"] for o in own) for f in fields):
+            if any("measure(" in f["expression"].lower() or any(o.search(f["expression"]) for o in own) for f in fields):
                 self.notes.append(f"{self.name}: {name} was not tested: it uses a calculation kept in the dashboard")
                 continue
             if fields:
