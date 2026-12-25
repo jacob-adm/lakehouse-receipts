@@ -16,7 +16,8 @@ Run it as a service principal or a user with:
 and a package index that the job can reach. It runs the project's code as the person or service
 principal that is signed in, and leaves one one-time run in the run history.
 
-`plan` needs to read the bundle's folder and its resources. `deploy` needs what
+`plan` needs to read the bundle's folder and its resources, and for dashboards CAN USE on the warehouse
+and SELECT on the data. `deploy` needs what
 `databricks bundle deploy` needs, and nothing more.
 
 To use them in CI: run `plan --save` in one job and keep the file as an artifact, let a person read the

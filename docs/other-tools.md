@@ -62,6 +62,22 @@ If your team deploys only from CI, from a clean checkout, and nobody edits in th
 Databricks CLI is enough. A [change to the CLI](https://github.com/databricks/cli/pull/8877) that shows
 changed files in the plan was open on 25 December 2026.
 
+### Dashboards
+
+Tried on 25 December 2026 with a dashboard of two datasets and two charts in a bundle, and CLI 1.33.0:
+
+| Case | `validate --strict`, `plan` and `deploy` of the Databricks CLI | `plan` |
+|:--|:--|:--|
+| A query names a column that does not exist | no message, published | named, with the reason |
+| A chart uses a field that its dataset does not return | no message, published | named, with the reason |
+| A dataset returns no rows | no message, published | named |
+| Somebody edited the dashboard in the app | warns, and refuses without `--force` | names the charts and datasets that differ |
+| What does the new version change? | two hashes | the changed charts and datasets |
+| Go back to an older version | works: check it out and deploy | the same |
+
+[databricks-validator](https://github.com/godatadriven/databricks-validator) checks the style and
+syntax of the SQL in a dashboard file without a workspace. It cannot know which columns exist.
+
 ### Repairing a run
 
 Check first, and repair only when nothing was found:

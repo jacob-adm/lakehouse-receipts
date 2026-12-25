@@ -18,6 +18,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from lakehouse_receipts.dashboards import Tester, changed
 from lakehouse_receipts.inspect import plain
 from lakehouse_receipts.testing import git
 from lakehouse_receipts.workspace import ReadError, Workspace, content
@@ -31,6 +32,8 @@ RULES = {
     "resource-recreated": "high",
     "changed-since-plan": "high",
     "not-as-approved": "high",
+    "dashboard-broken": "high",
+    "dashboard-empty": "medium",
     "resource-renamed": "medium",
     "workspace-change-overwritten": "medium",
     "file-edited-in-workspace": "medium",
@@ -94,8 +97,8 @@ def bundle_root(project):
 
 
 class Bundle(Workspace):
-    def __init__(self, profile, project, target=None, variables=()):
-        super().__init__(profile)
+    def __init__(self, profile, project, target=None, variables=(), warehouse=None):
+        super().__init__(profile, warehouse)
         self.project, self.target, self.notes, self.where = Path(project), target, [], "unknown"
         self.options = [x for v in variables for x in ("--var", v)]
         self.base, self.plain, self.converted = bundle_root(project), set(), {}
@@ -227,6 +230,28 @@ def resources(plan):
     return found
 
 
+def edited(entry):
+    """Whether someone changed a dashboard in the workspace. Its etag tells; the hash of its content does not,
+    because Databricks stores the content in another form than it was sent."""
+    return ((entry.get("changes") or {}).get("etag") or {}).get("action") == "update"
+
+
+def is_dashboard(name):
+    """dashboards.sales is one, dashboards.sales.permissions is not."""
+    return name.startswith("dashboards.") and name.count(".") == 1
+
+
+def dashboards(plan):
+    """The parts of each dashboard that the deployment changes."""
+    found = {}
+    for key, entry in (plan.get("plan") or {}).items():
+        name = key.partition("resources.")[2]
+        new, there = ((entry.get("new_state") or {}).get("value") or {}), entry.get("remote_state") or {}
+        if is_dashboard(name) and new and there:
+            found[name] = changed(there, new)
+    return found
+
+
 def differences(old, new):
     """What is no longer as approved, in words."""
     found = [f"the {name} is {new[name]} and was {old[name]}" for name in ("workspace", "target", "folder")
@@ -274,11 +299,13 @@ class Report:
         here = {n: "new" if seen["there"][n] is None else "same" if seen["there"][n] == h else "changed"
                 for n, h in seen["same"].items()}
         here.update((n, "deleted") for n in seen["gone"] if seen["there"][n] is not None)
-        rank = {"high": 0, "medium": 1, "low": 2}
+        rank, parts = {"high": 0, "medium": 1, "low": 2}, dashboards(seen["plan"])
         return {"target": seen["target"], "commit": commit, "code": code, "deployed": self.deployed,
                 "resources": [{"name": plain(k), "action": v["action"], "changes": [
                     {"field": plain(f), **{w: plain(json.dumps(c[w]))[:200] for w in VALUES if w in c}}
-                    for f, c in v["changes"].items()]} for k, v in resources(seen["plan"]).items()],
+                    for f, c in v["changes"].items()], **({"parts": [{**p, "part": plain(p["part"])} for p in parts[k]]}
+                                                          if k in parts else {})}
+                    for k, v in resources(seen["plan"]).items()],
                 "files": {plain(n): how for n, how in here.items()},
                 "built": {plain(n): h for n, h in seen["built"].items()},
                 "findings": sorted(self.findings, key=lambda f: rank[f["severity"]]),
@@ -316,12 +343,29 @@ def plan(bundle, save):
         elif entry["changes_id"]:
             report.add("resource-renamed", f"{name} will get another name or id: " + ", ".join(
                 k for k, v in entry["changes"].items() if v.get("changes_id")), name)
+        raw, parts = seen["plan"]["plan"].get("resources." + name) or {}, dashboards(seen["plan"]).get(name) or []
+        if edited(raw):
+            listed = "; ".join(f"{p['part']} {p['how']}" for p in parts)
+            report.add("workspace-change-overwritten", f"{name} was edited in the workspace and will be overwritten"
+                       + (f". The deployment makes these changes to it: {listed}" if listed else ""), name)
         for field, change in entry["changes"].items():
+            if "etag" in (raw.get("changes") or {}) and (field.startswith(("serialized_", "dataset_")) or edited(raw)
+                                                         and field in ("etag", "published")):
+                continue
             old, new, remote = (change.get(w) for w in VALUES)  # the CLI leaves out what is not set
             if entry["action"] not in ("create", "delete") and (old or remote) and old != remote != new:
                 how = "removed in the workspace and will be set again" if remote is None else \
                     f"changed in the workspace to {json.dumps(remote)[:200]} and will be overwritten"
                 report.add("workspace-change-overwritten", f"{name}: {field} was {how}", name)
+    held = (bundle.summary.get("resources") or {}).get("dashboards") or {}
+    for name, entry in resources(seen["plan"]).items():
+        if is_dashboard(name) and entry["action"] != "delete":
+            new = (seen["plan"]["plan"]["resources." + name].get("new_state") or {}).get("value")
+            tested = Tester(bundle, name, new or held.get(name.partition(".")[2]) or {}).run()
+            for rule, words in (("dashboard-broken", tested.broken), ("dashboard-empty", tested.empty)):
+                for text in words:
+                    report.add(rule, f"{name}: {text}", name)
+            bundle.notes += tested.notes
     if commit == "unknown":
         bundle.notes.append("no git commit, so edits made in the workspace cannot be told from older versions")
     else:
@@ -375,7 +419,10 @@ def apply(bundle, old):
         file = os.path.join(folder, "plan.json")
         with open(os.open(file, os.O_WRONLY | os.O_CREAT, 0o600), "w") as out:
             json.dump(old["plan"], out)
+        # The CLI replaces an edited dashboard only with --force. That also skips its check of the git branch,
+        # which it made without --force for the plan that was just compared with the approved one.
         command = ["databricks", "bundle", "deploy", "--plan", file, "--auto-approve", "--target", bundle.target,
+                   *(["--force"] if any(map(edited, (old["plan"].get("plan") or {}).values())) else []),
                    *bundle.options, *(["--profile", bundle.profile] if bundle.profile else [])]
         kept = {name: signal.signal(name, lambda *_: child.send_signal(signal.SIGINT))
                 for name in (signal.SIGINT, signal.SIGTERM)}
