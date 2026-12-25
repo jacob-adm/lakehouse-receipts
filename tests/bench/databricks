@@ -48,14 +48,23 @@ if path.endswith("/import"):
     place(body["path"]).write_bytes(data)
     say({})
 if path.endswith("/submit"):
+    if fault in ("refused", "refused unseen"):
+        fail("PERMISSION_DENIED: serverless compute is not enabled")
     if fault == "lost answer" and not (home / "submitted").exists():
         (home / "submitted").touch()
         fail("connection reset")
     (home / "body").write_text(json.dumps(body))
     say({"run_id": 5})
+if "/runs/list" in path:
+    if fault == "refused unseen":
+        fail("no permission")
+    say({"runs": []})
 if "/runs/get" in path:
+    if fault == "one bad answer" and not (home / "asked").exists():
+        (home / "asked").touch()
+        fail("connection reset")
     page = "https://example.cloud.databricks.com/?o=12#job/1/run/5"
-    if fault == "never ends" or (fault == "slow" and not (home / "asked").exists()):
+    if fault == "never ends":
         (home / "asked").touch()
         say({"run_id": 5, "run_page_url": page, "state": {"life_cycle_state": "RUNNING"}})
     task = json.loads((home / "body").read_text())["tasks"][0]["spark_python_task"]

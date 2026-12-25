@@ -41,6 +41,9 @@
 - Names from the workspace are quoted in SQL and printed without control characters.
 - `test` creates and deletes one folder in your workspace home, and starts and can cancel one run. It
   uploads only files that git tracks. A secret that is committed is uploaded with them.
+- A user name or password inside an address given to `--install` is left out of the receipt and the
+  messages. It is in the uploaded folder until that is deleted, and other forms of secret are not
+  recognised, so prefer an index that needs none.
 - What a test prints stays in the output of the run on Databricks. Its failure message, which can hold
   data, is also in the receipt.
 - Receipts name jobs, owners and tables. Keep them out of public places.

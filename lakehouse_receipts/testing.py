@@ -21,6 +21,7 @@ from lakehouse_receipts.workspace import ReadError, Workspace
 
 # The largest file the workspace import API takes is 10 MB, counted after base64 encoding.
 MOST_BYTES = 7_500_000
+SILENCE = 120  # seconds without an answer about the run
 RULES = {
     "test-failed": "high",
     "test-error": "high",
@@ -74,7 +75,7 @@ def source(folder):
         commit = git(folder, "rev-parse", "--verify", "HEAD").decode().strip()
     except ReadError:
         commit = "unknown"
-    changed = commit == "unknown" or bool(git(folder, "status", "--porcelain", "--untracked-files=no", "--", "."))
+    changed = bool(git(folder, "status", "--porcelain", "--untracked-files=no", "--", "."))
     untracked = git(folder, "ls-files", "-z", "--others", "--exclude-standard").count(b"\0")
     return data, {"commit": commit, "changed": changed, "files": len(sizes), "untracked": untracked,
                   "left_out": [plain(n) for n in left_out], "sha256": hashlib.sha256(data).hexdigest()}
@@ -92,14 +93,26 @@ class Bench(Workspace):
                                                 "content": base64.b64encode(data).decode()})
 
     def wait(self, run_id, seconds):
-        until = time.monotonic() + seconds
+        until, answered = time.monotonic() + seconds, time.monotonic()
         while True:
-            run = self.get("/api/2.2/jobs/runs/get", run_id=run_id)
+            try:
+                run = self.get("/api/2.2/jobs/runs/get", run_id=run_id)
+                answered = time.monotonic()
+            except ReadError:  # the run goes on when the network does not
+                if time.monotonic() - answered > SILENCE:
+                    raise
+                time.sleep(3)
+                continue
             if (run.get("state") or {}).get("life_cycle_state") in ENDED:
                 return run
             if time.monotonic() > until:
                 raise ReadError(f"the run did not end in time: {run.get('run_page_url')}")
             time.sleep(3)
+
+    def started(self, folder):
+        """Whether a run that uses `folder` exists."""
+        runs = self.get("/api/2.2/jobs/runs/list", run_type="SUBMIT_RUN", expand_tasks="true", limit=25)
+        return folder in json.dumps(runs)
 
     def run_tests(self, data, request, environment, seconds):
         """Returns the run and the result file. What could not be cleared away is in `problems`."""
@@ -139,7 +152,12 @@ class Bench(Workspace):
                     run_id = run_id or self.post("/api/2.2/jobs/runs/submit", body)["run_id"]
                     self.post("/api/2.2/jobs/runs/cancel", {"run_id": run_id})
                 except ReadError as error:
-                    self.problems.append(f"the run may still be going: {error}")
+                    try:
+                        going = run_id or self.started(folder)
+                    except ReadError:
+                        going = True
+                    if going:
+                        self.problems.append(f"the run may still be going: {error}")
             try:
                 self.post("/api/2.0/workspace/delete", {"path": folder, "recursive": True})
             except ReadError as error:
@@ -177,14 +195,15 @@ def report(run, result, uploaded, environment, allow_skipped, problems):
     tests, status = result["tests"], result["status"]
     count = {o: sum(t["outcome"] == o for t in tests) for o in
              ("passed", "failed", "error", "skipped", "xfailed", "xpassed")}
-    ran = sum(count.values()) - sum(t["outcome"] == "skipped" and "::" not in t["id"] for t in tests)
-    count["not_run"] = max(0, result["collected"] - ran)
+    count["not_run"] = result["not_run"]
     where = f" See {url}"
     if status not in (0, 1, 2, 5):
         raise ReadError(f"pytest could not run the tests (status {status}): "
                         f"{result['problem'] or 'no message'}.{where}")
     if status == 5 or (not tests and not result["not_loaded"]):
         raise ReadError(f"pytest found no test to run.{where}")
+    if allow_skipped and tests and count["skipped"] == len(tests) and not result["not_loaded"]:
+        raise ReadError(f"every test was skipped.{where}")
     for entry in result["not_loaded"]:
         add("test-not-loaded", f"could not be loaded: {first(entry)}", entry)
     for entry in tests:

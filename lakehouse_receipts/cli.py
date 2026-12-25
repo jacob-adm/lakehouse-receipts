@@ -9,6 +9,7 @@ import sys
 
 from lakehouse_receipts import __version__
 from lakehouse_receipts.inspect import Inspector, plain
+from lakehouse_receipts.runner import SIGN_IN
 from lakehouse_receipts.testing import Bench, test
 from lakehouse_receipts.workspace import ReadError, Workspace
 
@@ -73,6 +74,8 @@ def receipt(arguments, host, reports, notes, errors):
                  "allow_skipped"):
         if hasattr(arguments, name):
             asked[name] = getattr(arguments, name)
+    if asked.get("install"):
+        asked["install"] = [SIGN_IN.sub("***@", text) for text in asked["install"]]
     if getattr(arguments, "table", None):
         asked["tables"] = [".".join(t) for t in arguments.table]
     return {"format": "lakehouse-receipt/1", "tool": {"name": "lakehouse-receipts", "version": __version__},

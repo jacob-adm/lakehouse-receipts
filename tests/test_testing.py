@@ -135,11 +135,69 @@ def test_fixed(): pass
         self.assertEqual((status, report["count"]["skipped"], report["count"]["not_run"]), (1, 2, 0))
         self.assertEqual(self.report("--allow-skipped")[1], 0)
 
+    def test_all_skipped_is_not_a_pass(self):
+        self.write(test_a="import pytest\n@pytest.mark.skip\ndef test_s(): pass\n")
+        self.assertEqual(self.report()[1], 1)
+        done = self.call("--allow-skipped")
+        self.assertEqual((done.returncode, "every test was skipped" in done.stderr), (2, True))
+
+    def test_the_worst_comes_first(self):
+        self.write(test_a="import pytest\n@pytest.mark.skip\ndef test_s(): pass\ndef test_x(): assert 0\n")
+        self.assertEqual([r for r, _ in self.found(self.report()[0])], ["test-failed", "test-skipped"])
+
+    def test_a_failed_test_whose_fixture_also_fails(self):
+        self.write(test_a="""import pytest
+@pytest.fixture
+def f():
+    yield
+    raise RuntimeError("after")
+def test_x(f): assert 1 == 2, "real"
+""")
+        report = self.report()[0]
+        self.assertEqual(self.found(report), [
+            ("test-failed", "test_a.py:6 test_x: AssertionError: real"),
+            ("test-error", "test_a.py:5 test_x teardown: failed outside the test itself: RuntimeError: after")])
+        self.assertEqual(report["count"]["not_run"], 0)
+
+    def test_an_unknown_fixture_is_named(self):
+        self.write(test_a="def test_x(sparkk): pass\n")
+        self.assertEqual(self.found(self.report()[0]), [
+            ("test-error", "test_a.py:1 test_x: failed outside the test itself: fixture 'sparkk' not found")])
+
+    @unittest.skipUnless(importlib.util.find_spec("_pytest.subtests"), "this pytest has no subtests")
+    def test_subtests_are_reported_one_by_one(self):
+        self.write(test_a="""import unittest
+class T(unittest.TestCase):
+    def test_fail(self):
+        for n in range(3):
+            with self.subTest(n=n):
+                self.assertEqual(n, 1)
+    def test_skip(self):
+        with self.subTest(n=1):
+            self.skipTest("nope")
+        with self.subTest(n=2):
+            pass
+""")
+        report, status = self.report()
+        self.assertEqual((status, [r for r, _ in self.found(report)]),
+                         (1, ["test-failed", "test-failed", "test-skipped"]))
+        self.assertIn("0 != 1", report["findings"][0]["message"])
+        self.assertIn("nope", report["findings"][2]["message"])
+        self.assertEqual([report["count"][k] for k in ("passed", "failed", "skipped", "not_run")], [1, 2, 1, 0])
+
+    def test_cache_options_in_the_settings_of_the_project(self):
+        self.write(test_a=PASSING, **{"pytest.ini": "[pytest]\naddopts = --ff\n"})
+        self.assertEqual(self.report()[1], 0)
+
     def test_a_choice_of_tests(self):
         self.write(tests__test_a=PASSING, tests__test_b="def test_three(): assert 0\n")
         report, status = self.report("tests/test_a.py", "-k", "one")
         self.assertEqual((status, [t["id"] for t in report["tests"]]), (0, ["tests/test_a.py::test_one"]))
         self.assertEqual(report["deselected"], 1)
+        self.write(**{"pytest.ini": "[pytest]\nmarkers = slow\n"},
+                   tests__test_c="import pytest\n@pytest.mark.slow\ndef test_four(): pass\n")
+        done = self.call("-m", "slow and not test_four")
+        self.assertEqual((done.returncode, "  3 left out by -k or -m" in done.stdout), (0, True), done.stdout)
 
     def test_the_text_and_the_audit_result(self):
         self.write(test_a="def test_x():\n    assert '\\x1b[2J' == ''\n" + PASSING)
@@ -156,7 +214,7 @@ class Upload(Project):
         self.write(src__shop="PRICE = 1\n", test_a="""import os
 from shop import PRICE
 def test_price(): assert PRICE == 2
-def test_files(): assert sorted(p for p in os.listdir('.') if p != '__pycache__') == ['src', 'test_a.py']
+def test_files(): assert sorted(p for p in os.listdir('.') if p not in ('__pycache__', '.pytest_cache')) == ['src', 'test_a.py']
 """)
         self.write(commit=False, src__shop="PRICE = 2\n", secrets="KEY = 1\n")
         (self.project / "link").symlink_to("/etc/hosts")
@@ -168,6 +226,16 @@ def test_files(): assert sorted(p for p in os.listdir('.') if p != '__pycache__'
         out = self.call().stdout
         self.assertIn("with uncommitted changes", out)
         self.assertIn("1 file(s) not uploaded: not tracked by git", out)
+
+    def test_no_commit_and_only_new_files(self):
+        self.write(test_a=PASSING)
+        self.write(commit=False, notes="x")
+        self.assertEqual((self.report()[0]["changed"], self.report()[0]["untracked"]), (False, 1))
+        shutil.rmtree(self.project / ".git")
+        self.git("init", "-q")
+        self.git("add", "test_a.py")
+        report = self.report()[0]
+        self.assertEqual((report["commit"], report["changed"]), ("unknown", True))
 
     def test_the_same_files_have_the_same_hash(self):
         self.write(test_a=PASSING)
@@ -224,6 +292,8 @@ if "pyspark" in sys.argv:
     (here / "pyspark-9.dist-info").mkdir(exist_ok=True)
     (here / "pyspark-9.dist-info" / "METADATA").write_text("Name: pyspark\\nVersion: 9\\n")
 (here / "extra.py").write_text("")
+if "-e" in sys.argv:
+    (here / "linked.pth").write_text(os.path.abspath(sys.argv[-1]) + "\\n")
 """)
         self.environment["PYTHONPATH"] = str(self.folder / "fake")
         self.write(test_a="import extra\ndef test_x(): pass\n")
@@ -231,6 +301,18 @@ if "pyspark" in sys.argv:
     def test_packages_are_installed_in_the_project_first(self):
         self.assertEqual(self.report("--install=-r 'my file.txt'")[1], 0)
         self.assertEqual((self.home / "pip").read_text().splitlines()[-3:], ["-r", "my file.txt", "test_a.py"])
+
+    def test_an_editable_install_can_be_imported(self):
+        self.write(libs__core__corelib="", test_b="import corelib\ndef test_x(): pass\n")
+        self.assertEqual(self.report("--install=-e libs/core")[1], 0)
+
+    def test_a_password_in_an_address_is_not_shown(self):
+        address = "https://bob:s3cret@example.com/simple"
+        for package, status in (("extra", 0), ("broken", 2)):
+            done = self.call(f"--install=--index-url {address} {package}", "--json")
+            self.assertEqual(done.returncode, status, done.stderr)
+            self.assertNotIn("s3cret", done.stdout + done.stderr)
+            self.assertIn("https://***@example.com/simple", done.stdout)
 
     def test_a_failed_install_and_a_changed_spark_stop_the_run(self):
         for package, words in (("broken", "failed: ERROR: No matching distribution"), ("pyspark", "changed pyspark")):
@@ -262,6 +344,15 @@ class NoResult(Project):
         self.write(test_b="import os\ndef test_x(): os._exit(0)\n")
         done = self.call()
         self.assertEqual((done.returncode, "the run left no result" in done.stderr), (2, True))
+
+    def test_a_refused_run_is_not_said_to_be_going(self):
+        done = self.call(fault="refused")
+        self.assertEqual((done.returncode, "may still be going" in done.stderr), (2, False), done.stderr)
+        self.assertIn("may still be going", self.call(fault="refused unseen").stderr)
+
+    def test_one_lost_answer_does_not_end_the_run(self):
+        self.assertEqual(self.report(fault="one bad answer")[1], 0)
+        self.assertFalse((self.home / "cancelled").exists())
 
     def test_a_submit_whose_answer_was_lost_is_cancelled(self):
         self.assertEqual(self.call(fault="lost answer").returncode, 2)

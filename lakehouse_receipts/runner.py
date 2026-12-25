@@ -14,6 +14,7 @@ import os
 import platform
 import re
 import shlex
+import site
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,7 @@ import zipfile
 SPARK = ("pyspark", "databricks-connect")
 LONGEST = 1000
 COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+SIGN_IN = re.compile(r"(?<=://)[^/\s]+@")
 
 
 class Stop(Exception):
@@ -35,7 +37,13 @@ def version(name):
         return None
 
 
+def path_files():
+    return {(folder, name) for folder in sys.path if os.path.isdir(folder)
+            for name in os.listdir(folder) if name.endswith(".pth")}
+
+
 def pip(arguments, folder):
+    before = path_files()
     done = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
                            "--no-input", *arguments], cwd=folder, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True)
@@ -43,15 +51,18 @@ def pip(arguments, folder):
     if done.returncode:
         lines = [x for x in done.stdout.splitlines() if x.strip()]
         errors = [x for x in lines if "ERROR" in x] or lines or ["no message"]
-        raise Stop(f"pip install {' '.join(arguments)} failed: {errors[-1].strip()[-LONGEST:]}")
+        raise Stop(SIGN_IN.sub("***@", f"pip install {' '.join(arguments)} failed: {errors[-1].strip()[-LONGEST:]}"))
     importlib.invalidate_caches()
+    for place, name in path_files() - before:  # Python reads these only when it starts; pip install -e needs them
+        site.addpackage(place, name, None)
 
 
 class Record:
     """A pytest plugin that keeps the outcome of every test."""
 
     def __init__(self, folder):
-        self.folder, self.tests, self.not_loaded, self.collected, self.deselected = folder, {}, [], 0, 0
+        self.folder, self.tests, self.not_loaded, self.deselected = folder, {}, [], 0
+        self.collected, self.ended, self.parts_failed = [], set(), set()
 
     def where(self, report):
         """File, line and message of a report. The line is the failing one if it is in the test's own file."""
@@ -68,8 +79,8 @@ class Record:
         else:
             message = str(detail or "")
         lines = [x for x in COLOUR.sub("", message).strip().splitlines() if x.strip()]
-        if not crash and not isinstance(detail, tuple):  # an import error ends with its cause
-            lines = [x[1:].strip() if x.startswith("E ") else x for x in lines][-1:]
+        if not crash and not isinstance(detail, tuple):  # pytest marks the cause with an E
+            lines = ([x[1:].strip() for x in lines if x.startswith("E ")] or lines)[-1:]
         return {"path": path, "line": line, "message": "\n".join(lines)[:LONGEST]}
 
     def pytest_collectreport(self, report):
@@ -82,7 +93,7 @@ class Record:
         self.deselected += len(items)
 
     def pytest_collection_finish(self, session):
-        self.collected = len(session.items)
+        self.collected = [item.nodeid for item in session.items]
 
     def pytest_runtest_logreport(self, report):
         if report.when != "call" and report.passed:
@@ -96,10 +107,23 @@ class Record:
             outcome = "xfailed" if expected else "skipped"
         else:
             outcome = "xpassed" if expected else "passed"
-        entry = {"id": report.nodeid, "outcome": outcome, "seconds": report.duration, **self.where(report)}
+        key, part = report.nodeid, getattr(report, "context", None)
+        if part is not None:  # a subtest, which pytest reports under the name of its test
+            if report.passed:
+                return
+            if report.failed:
+                self.parts_failed.add(key)
+            key = f"{key} subtest {len(self.tests) + 1}"
+        else:
+            self.ended.add(key)
+            if outcome == "passed" and key in self.parts_failed:
+                return  # its failed subtests stand for it
+            if report.when == "teardown" and self.tests.get(key, {}).get("outcome") == "failed":
+                key += " teardown"  # keep the failure of the test itself
+        entry = {"id": key, "outcome": outcome, "seconds": report.duration, **self.where(report)}
         if expected:
             entry["message"] = str(report.wasxfail)[:LONGEST]
-        self.tests[report.nodeid] = entry
+        self.tests[key] = entry
 
 
 def run(folder, request):
@@ -126,13 +150,14 @@ def run(folder, request):
     import pytest
     record, errors = Record(local), io.StringIO()
     with contextlib.redirect_stderr(errors):
-        status = int(pytest.main(["-p", "no:cacheprovider", "--color=no", "--rootdir", local, *request["pytest"]],
+        status = int(pytest.main(["--color=no", "--rootdir", local, *request["pytest"]],
                                  plugins=[record]))
     print(errors.getvalue())
     lines = [x for x in errors.getvalue().splitlines() if x.strip()]
     problem = next((x for x in reversed(lines) if "error" in x.lower()), lines[0] if lines else None)
     return {"status": status, "problem": problem and problem[:LONGEST], "tests": list(record.tests.values()),
-            "not_loaded": record.not_loaded, "collected": record.collected, "deselected": record.deselected,
+            "not_loaded": record.not_loaded, "collected": len(record.collected),
+            "not_run": len(set(record.collected) - record.ended), "deselected": record.deselected,
             "packages": {name: version(name) for name in ("pytest", *SPARK)}}
 
 
