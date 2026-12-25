@@ -90,7 +90,7 @@ def bundle_root(project):
     if os.environ.get("DATABRICKS_BUNDLE_ROOT"):
         return (here / os.environ["DATABRICKS_BUNDLE_ROOT"]).resolve()
     names = [f"{name}.{end}" for name in ("databricks", "bundle") for end in ("yml", "yaml")]
-    return next((r for r in (here, *here.parents) if any((r / n).is_file() for n in names)), here)
+    return next((r for n in names for r in (here, *here.parents) if (r / n).exists()), here)
 
 
 class Bundle(Workspace):
@@ -98,7 +98,7 @@ class Bundle(Workspace):
         super().__init__(profile)
         self.project, self.target, self.notes, self.where = Path(project), target, [], "unknown"
         self.options = [x for v in variables for x in ("--var", v)]
-        self.base, self.plain = bundle_root(project), set()
+        self.base, self.plain, self.converted = bundle_root(project), set(), {}
 
     def _cli(self, *arguments, **options):
         if arguments[0] != "bundle":  # sign in as the bundle does for this target
@@ -132,8 +132,10 @@ class Bundle(Workspace):
             raise
         return [x for o in found for x in (self.listing(o["path"]) if o["object_type"] == "DIRECTORY" else [o])]
 
-    def there(self, names, folder):
-        """The hash of each named file as the workspace holds it now; None if it holds none."""
+    def there(self, names, folder, plain=()):
+        """The hash of each named file as the workspace holds it now; None if it holds none.
+
+        The names in plain are not looked for as notebooks."""
         if not names:
             return {}
         objects = {o["path"][o["path"].index(folder.replace("/Workspace", "", 1)) + len(
@@ -141,7 +143,7 @@ class Bundle(Workspace):
 
         def read(name):
             data = None
-            for candidate in (name, *(() if name in self.plain else [os.path.splitext(name)[0]])):
+            for candidate in (name, *(() if name in plain else [os.path.splitext(name)[0]])):
                 found = objects.get(candidate)
                 if found and (candidate == name or found["object_type"] == "NOTEBOOK"):
                     kind = "JUPYTER" if name.endswith(".ipynb") else "SOURCE" if found["object_type"] == "NOTEBOOK" \
@@ -205,12 +207,12 @@ class Bundle(Workspace):
         sent = self.uploaded()
         gone = sorted(sent.keys() - set(names))
         # A notebook has no file type in the workspace: etl may be the deleted etl.py or the new etl.ipynb.
-        taken = {os.path.splitext(n)[0] for n, d in data.items()
-                 if n.endswith(".ipynb") or b"Databricks notebook source" in d.split(b"\n", 1)[0]}
-        self.plain = {n for n in gone if not sent[n] or os.path.splitext(n)[0] in taken}
+        books = {os.path.splitext(n)[0]: n for n, d in data.items() if is_notebook(Path(n), d)}
+        self.plain = {n for n in gone if not sent[n] or os.path.splitext(n)[0] in books}
+        self.converted = {books[os.path.splitext(n)[0]]: n for n in self.plain if sent[n]}
         return {"format": FORMAT, "workspace": host, "target": self.target, "folder": self.folder, "plan": plan,
                 "files": {n: digest(d) for n, d in data.items()}, "same": {n: essence(n, d) for n, d in data.items()},
-                "built": built, "gone": gone, "there": self.there(names + gone, self.folder)}
+                "built": built, "gone": gone, "there": self.there(names + gone, self.folder, self.plain)}
 
 
 def resources(plan):
@@ -334,6 +336,9 @@ def plan(bundle, save):
                 report.add("file-not-committed", f"{name} will be uploaded and differs from the last commit", name)
             there = seen["there"][name]
             if there not in (None, "unread", hash_) and there not in versions(project, name):
+                old = bundle.converted.get(name)
+                if old and bundle.there([old], bundle.folder)[old] in versions(project, old):
+                    continue  # the notebook as it was, before it got another file type
                 report.add("file-edited-in-workspace", f"{name} in the workspace is not a version from git and will be "
                            "overwritten", name)
         for name in seen["gone"]:
@@ -412,13 +417,13 @@ def deploy(bundle, path, code):
     report = Report(now, bundle.notes, True)
     for name in left:
         report.add("not-as-approved", f"{name} is not as approved after the deployment", name)
-    built, bundle.plain = old["built"], plain
+    built = old["built"]
     if built and bundle.artifacts.startswith("/Volumes/"):
         bundle.notes.append(f"built files in {bundle.artifacts} were not compared")
         built = {}
     try:
         held = {**after["there"], **bundle.there(built, bundle.artifacts)}
-        kept = [n for n, h in bundle.there(old["gone"], bundle.folder).items() if h not in (None, "unread")]
+        kept = [n for n, h in bundle.there(old["gone"], bundle.folder, plain).items() if h not in (None, "unread")]
     except ReadError as error:
         raise ReadError(f"the plan was deployed. The result could not be checked: {error}") from None
     for name in kept:

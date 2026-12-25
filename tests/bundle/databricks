@@ -97,7 +97,14 @@ if arguments[0] == "api":
     if not place.exists():
         fail(f"Path ({path.path}) doesn't exist.")
     data = place.read_bytes()
-    if place.suffix == ".ipynb":  # what the workspace does to a notebook
+    kind = parse_qs(path.query)["format"][0]
+    if place.suffix == ".ipynb" and kind == "SOURCE":
+        code = ["".join(c["source"]) for c in json.loads(data)["cells"]]
+        data = ("# Databricks notebook source\n" + "\n\n# COMMAND ----------\n\n".join(code) + "\n").encode()
+    elif place.suffix == ".py" and kind == "JUPYTER":
+        code = data.decode().split("\n", 1)[1].rstrip("\n").split("\n\n# COMMAND ----------\n\n")
+        data = json.dumps({"cells": [{"cell_type": "code", "source": [c]} for c in code]}).encode()
+    elif place.suffix == ".ipynb":  # what the workspace does to a notebook
         book = json.loads(data)
         for cell in book["cells"]:
             cell.update(metadata={"nuid": "x"}, execution_count=0)

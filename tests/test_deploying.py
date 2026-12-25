@@ -296,7 +296,8 @@ class Deploy(Shop):
         self.assertEqual(self.uploaded(), "print(1)\n")
 
     def test_an_edit_is_replaced_when_the_command_starts_in_a_folder_of_the_bundle(self):
-        self.commit(**{"databricks.yml": "bundle: {}\n", "src/two.py": "print(2)\n"})
+        # The CLI prefers databricks.yml further up to a bundle.yml that is nearer.
+        self.commit(**{"databricks.yml": "bundle: {}\n", "src/two.py": "print(2)\n", "src/bundle.yml": "a: 1\n"})
         root, self.project = self.project, self.project / "src"
         self.deployed()
         (self.home / "files/main.py").write_text("print('hotfix')\n")
@@ -434,8 +435,10 @@ class Contents(Shop):
                        "old.ipynb": json.dumps({"cells": []}), "last.py": "# Databricks notebook source\nprint(1)\n"})
         self.deployed()
         self.git("rm", "-q", "etl.py", "old.yml", "last.py")
-        self.commit(**{"etl.ipynb": json.dumps({"cells": [{"cell_type": "code", "source": ["print(1)"]}]})})
-        files = self.plan()[0]["files"]
+        self.commit(**{"etl.ipynb": json.dumps({"cells": [{"cell_type": "code", "source": ["print(2)"]}]})})
+        run, _ = self.plan()
+        self.assertEqual(run["findings"], [])
+        files = run["files"]
         self.assertEqual({n: h for n, h in files.items() if h != "same"},
                          {"etl.ipynb": "changed", "last.py": "deleted", "old.yml": "deleted"})
         run, done = self.deploy()
@@ -445,10 +448,19 @@ class Contents(Shop):
         self.commit(**{"etl.ipynb": json.dumps({"cells": [{"cell_type": "code", "source": ["print(1)"]}]})})
         self.deployed()
         self.git("rm", "-q", "etl.ipynb")
-        self.commit(**{"etl.py": "# Databricks notebook source\nprint(1)\n"})
-        self.plan()
+        self.commit(**{"etl.py": "# Databricks notebook source\nprint(2)\n"})
+        self.assertEqual(self.plan()[0]["findings"], [])
         run, done = self.deploy()
         self.assertEqual((done.returncode, run["findings"]), (0, []))
+
+    def test_an_edited_notebook_that_gets_another_file_type(self):
+        self.commit(**{"etl.ipynb": json.dumps({"cells": [{"cell_type": "code", "source": ["print(1)"]}]})})
+        self.deployed()
+        (self.home / "files/etl.ipynb").write_text(json.dumps({"cells": [{"cell_type": "code", "source": ["hotfix"]}]}))
+        self.git("rm", "-q", "etl.ipynb")
+        self.commit(**{"etl.py": "# Databricks notebook source\nprint(2)\n"})
+        self.assertEqual(self.found(self.plan()[0]), [
+            ("file-edited-in-workspace", "etl.py in the workspace is not a version from git and will be overwritten")])
 
     def test_a_deleted_file_beside_a_notebook_made_in_the_workspace(self):
         self.commit(**{"old.yml": "a: 1\n"})
@@ -461,7 +473,7 @@ class Contents(Shop):
         self.assertEqual((done.returncode, run["findings"]), (0, []))
 
     def test_a_deleted_notebook_that_stays(self):
-        self.commit(**{"etl.py": "# Databricks notebook source\nprint(1)\n"})
+        self.commit(**{"etl.py": "# Databricks notebook source\nprint(1)\n", "etl.md": "x"})
         self.deployed()
         self.git("rm", "-q", "etl.py")
         self.git("commit", "-qm", "x")
