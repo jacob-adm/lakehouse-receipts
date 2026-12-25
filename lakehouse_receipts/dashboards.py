@@ -44,6 +44,13 @@ def bare(text):
     return "".join(kept).strip().rstrip("; \t\r\n")
 
 
+def names(expression):
+    """The columns that a chart's expression names, with or without backquotes."""
+    quoted = re.findall(r"`((?:[^`]|``)*)`", expression)
+    rest = re.sub(r"`(?:[^`]|``)*`|'[^']*'|\"[^\"]*\"", " ", expression)
+    return {name.replace("``", "`") for name in quoted} | set(re.findall(r"\b\w+\b(?!\s*\()", rest))
+
+
 def widgets(board):
     return [(page, item) for page in board.get("pages") or [] for item in page.get("layout") or []
             if item.get("widget")]
@@ -142,10 +149,10 @@ class Tester:
         except QueryError as error:
             self.fails(what, error, complete=complete)
             return  # every chart on it fails for the same reason
-        own = [re.compile(rf"(?<!\w){re.escape(str(c[k]))}(?!\w)") for c in dataset.get("columns") or [] for k in ("name", "displayName") if c.get(k)]
+        own = {str(c[k]) for c in dataset.get("columns") or [] for k in ("name", "displayName") if c.get(k)}
         for name, asked in charts:
             fields = [f for f in asked.get("fields") or [] if ONLY_IN_THE_APP not in f["expression"]]
-            if any("measure(" in f["expression"].lower() or any(o.search(f["expression"]) for o in own) for f in fields):
+            if any("measure(" in f["expression"].lower() or own & names(f["expression"]) for f in fields):
                 self.notes.append(f"{self.name}: {name} was not tested: it uses a calculation kept in the dashboard")
                 continue
             if fields:

@@ -130,10 +130,13 @@ class Dashboards(Shop):
         self.assertEqual((status, run["findings"], len(run["not_checked"])), (1, [], 1))
         self.assertIn("NOT_A_CONSTANT_STRING", run["not_checked"][0])
 
-    def test_a_calculation_with_a_short_name(self):
-        self.show(board("select valid, n from sales", "`valid`", columns=[{"displayName": "id", "expression": "1"}]))
-        self.assertEqual(self.plan()[1], 0)
-        self.assertIn("`valid`", self.statements()[2]["statement"])
+    def test_only_a_chart_that_uses_a_calculation_is_left_out(self):
+        for own, field, used in (("id", "`valid`", False), ("Revenue", "SUM(`Net Revenue`)", False), ("SUM", "SUM(`n`)", False),
+                                 ("DAY", 'DATE_TRUNC("DAY", `n`)', False), ("Revenue", "SUM(Revenue)", True),
+                                 ("a`b", "`a``b`", True), ("Net Revenue", "`Net Revenue`", True)):
+            self.show(board(field=field, columns=[{"displayName": own, "expression": "1"}]))
+            self.assertEqual((self.plan()[1], any(field in s["statement"] for s in self.statements()[-2:])),
+                             (int(used), not used), own)
 
     def test_comments_around_a_query(self):
         many = "/* a */ " * 40
