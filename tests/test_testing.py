@@ -16,10 +16,11 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+PYTEST = importlib.util.find_spec("pytest")
 PASSING = "def test_one(): pass\ndef test_two(): pass\n"
 
 
-@unittest.skipUnless(importlib.util.find_spec("pytest"), "pytest is not installed")
+@unittest.skipUnless(PYTEST, "pytest is not installed")
 class Project(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
@@ -164,7 +165,7 @@ def test_x(f): assert 1 == 2, "real"
         self.assertEqual(self.found(self.report()[0]), [
             ("test-error", "test_a.py:1 test_x: failed outside the test itself: fixture 'sparkk' not found")])
 
-    @unittest.skipUnless(importlib.util.find_spec("_pytest.subtests"), "this pytest has no subtests")
+    @unittest.skipUnless(PYTEST and importlib.util.find_spec("_pytest.subtests"), "this pytest has no subtests")
     def test_subtests_are_reported_one_by_one(self):
         self.write(test_a="""import unittest
 class T(unittest.TestCase):
