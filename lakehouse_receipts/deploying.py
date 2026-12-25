@@ -10,6 +10,8 @@ import hashlib
 import io
 import json
 import os
+import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -76,7 +78,7 @@ def essence(name, data):
 def libraries(thing):
     """Every wheel or jar on this machine that the settings of a resource name."""
     if isinstance(thing, str):
-        remote = thing.startswith(("/Workspace/", "/Volumes/", "dbfs:", "s3:", "abfss:", "gs:", "http:", "https:"))
+        remote = thing.startswith("/") and not os.path.exists(thing) or "@" in thing or re.match(r"\w+:", thing)
         return {thing} if thing.endswith((".whl", ".jar")) and not remote else set()
     parts = thing.values() if isinstance(thing, dict) else thing if isinstance(thing, list) else ()
     return set().union(*map(libraries, parts))
@@ -145,6 +147,26 @@ class Bundle(Workspace):
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             return dict(pool.map(read, names))
 
+    def uploaded(self):
+        """The names of the files that the last deployment uploaded."""
+        try:
+            answer = self.get("/api/2.0/workspace/export", path=self.summary["workspace"]["state_path"]
+                              + "/deployment.json", format="AUTO")
+        except ReadError as error:
+            if "doesn't exist" in str(error) or "RESOURCE_DOES_NOT_EXIST" in str(error):
+                return set()
+            raise
+        return {f["local_path"] for f in json.loads(content(answer)).get("files") or []}
+
+    def forget_uploads(self):
+        """Removes the CLI's own record of what it uploaded from here, as in a fresh checkout.
+
+        With that record it skips a file that was edited in the workspace and not here."""
+        cache = Path(os.environ.get("DATABRICKS_BUNDLE_TMP") or self.project / ".databricks" / "bundle") / self.target
+        shutil.rmtree(cache / "sync-snapshots", ignore_errors=True)
+        if (cache / "deployment.json").is_file():
+            (cache / "deployment.json").unlink()
+
     def look(self):
         """Everything an approval covers: the plan, the files here, and the files they replace."""
         host = self.open()
@@ -169,9 +191,10 @@ class Bundle(Workspace):
                 built.update((os.path.basename(f), essence(f, Path(f).read_bytes())) for f in found)
         except OSError as error:
             raise ReadError(f"{error.filename} could not be read: {error.strerror}") from None
+        gone = sorted(self.uploaded() - set(names))
         return {"format": FORMAT, "workspace": host, "target": self.target, "folder": self.folder, "plan": plan,
                 "files": {n: digest(d) for n, d in data.items()}, "same": {n: essence(n, d) for n, d in data.items()},
-                "built": built, "there": self.there(names, self.folder)}
+                "built": built, "gone": gone, "there": self.there(names + gone, self.folder)}
 
 
 def resources(plan):
@@ -196,6 +219,8 @@ def differences(old, new):
             if before != now:
                 how = "is new" if before in (0, None) else "is gone" if now in (0, None) else "was changed"
                 found.append(f"{words.format(name)} {how}")
+    found += [f"the file {name} would now {'' if name in new['gone'] else 'not '}be deleted"
+              for name in sorted(set(old["gone"]) ^ set(new["gone"]))]
     before, now = resources(old["plan"]), resources(new["plan"])
     for name in sorted(before.keys() | now.keys()):
         if before.get(name) != now.get(name):
@@ -229,6 +254,7 @@ class Report:
         seen = self.seen
         here = {n: "new" if seen["there"][n] is None else "same" if seen["there"][n] == h else "changed"
                 for n, h in seen["same"].items()}
+        here.update((n, "deleted") for n in seen["gone"] if seen["there"][n] is not None)
         rank = {"high": 0, "medium": 1, "low": 2}
         return {"target": seen["target"], "commit": commit, "code": code, "deployed": self.deployed,
                 "resources": [{"name": plain(k), "action": v["action"], "changes": [
@@ -294,6 +320,10 @@ def plan(bundle, save):
             if there not in (None, "unread", hash_) and there not in versions(project, name):
                 report.add("file-edited-in-workspace", f"{name} in the workspace is not a version from git and will be "
                            "overwritten", name)
+        for name in seen["gone"]:
+            if seen["there"][name] not in (None, "unread") and seen["there"][name] not in versions(project, name):
+                report.add("file-edited-in-workspace", f"{name} in the workspace is not a version from git and will be "
+                           "deleted", name)
     code = fold(seen)[:16]
     if save:
         try:
@@ -350,6 +380,7 @@ def deploy(bundle, path, code):
         for words in found:
             report.add("changed-since-plan", f"{words} since the plan was saved", "databricks.yml")
         return report.done(commit, code)
+    bundle.forget_uploads()
     failure = apply(bundle, old)
     try:
         after = bundle.look()
@@ -370,8 +401,11 @@ def deploy(bundle, path, code):
         built = {}
     try:
         held = {**after["there"], **bundle.there(built, bundle.artifacts)}
+        kept = [n for n, h in bundle.there(old["gone"], bundle.folder).items() if h not in (None, "unread")]
     except ReadError as error:
-        raise ReadError(f"the plan was deployed. The built files could not be checked: {error}") from None
+        raise ReadError(f"the plan was deployed. The result could not be checked: {error}") from None
+    for name in kept:
+        report.add("not-as-approved", f"{name} is still in the workspace after the deployment", name)
     for name, hash_ in {**old["same"], **built}.items():
         if held.get(name) not in (hash_, "unread"):
             report.add("not-as-approved", f"{name} in the workspace is not the approved file", name)

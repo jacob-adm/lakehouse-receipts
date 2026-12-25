@@ -117,7 +117,11 @@ class Plan(Shop):
         self.saved.unlink()
         text = self.call("plan", "--save", str(self.saved)).stdout
         self.assertIn("~   main.py: changed file", text)
-        self.assertIn(f"--approve {self.code}", text)
+        self.assertIn(f"--approve {self.code} --project {self.project}", text)
+        text = self.call("plan", "--save", str(self.folder / "a b"), "--profile", "p", "--var", "key=s3cret").stdout
+        self.assertIn("a b' --approve", text)
+        self.assertIn("--profile p --var key=...", text)
+        self.assertNotIn("s3cret", text)
 
     def test_what_loses_something_stands_out(self):
         self.write(**{"resources.json": json.dumps({"a": {"runs": 1}, "b": {"engine": 1}, "c": {"name": "c"}})})
@@ -284,6 +288,35 @@ class Deploy(Shop):
         self.refused("the file main.py in the workspace was changed")
         self.assertEqual(self.uploaded(), "print('hotfix')\n")
 
+    def test_an_edit_in_the_workspace_is_replaced_also_from_a_folder_that_deployed_before(self):
+        self.deployed()
+        (self.home / "files/main.py").write_text("print('hotfix')\n")
+        self.deployed()
+        self.assertEqual(self.uploaded(), "print(1)\n")
+
+    def test_files_that_the_deployment_deletes(self):
+        self.commit(**{"two.py": "print(2)\n", "three.py": "print(3)\n"})
+        self.deployed()
+        (self.home / "files/two.py").write_text("print('hotfix')\n")
+        self.git("rm", "-q", "two.py", "three.py")
+        self.git("commit", "-qm", "x")
+        self.assertIn("-   three.py: deleted file", self.call("plan").stdout)
+        run, status = self.plan()
+        self.assertEqual((status, run["files"]["two.py"], self.found(run)), (1, "deleted", [
+            ("file-edited-in-workspace", "two.py in the workspace is not a version from git and will be deleted")]))
+        self.assertEqual(self.found(self.deploy(fault="nothing deleted")[0]), [
+            ("not-as-approved", f"{n} is still in the workspace after the deployment") for n in ("three.py", "two.py")])
+
+    def test_a_deleted_file_is_part_of_the_approval(self):
+        self.commit(**{"two.py": "print(2)\n"})
+        self.deployed()
+        self.plan()
+        (self.project / "two.py").unlink()
+        self.refused("the file two.py is gone", "the file two.py would now be deleted")
+        self.plan()
+        self.assertEqual(self.deploy()[1].returncode, 0)
+        self.assertFalse((self.home / "files/two.py").exists())
+
     def test_changed_settings_and_another_deployment(self):
         self.deployed()
         self.plan()
@@ -378,11 +411,13 @@ class Contents(Shop):
                          [("not-as-approved", "a.whl in the workspace is not the approved file")])
 
     def test_a_wheel_that_only_a_job_names(self):
+        # The job also names libraries on other machines, which are no missing files.
         self.commit(**{".gitignore": "dist/\n"})
         done = self.call("plan", fault="only a library")
         self.assertEqual((done.returncode, "not checked: ./dist/a.whl was not found" in done.stdout), (1, True))
         self.wheel("1", 2020)
-        self.assertEqual(list(self.plan(fault="only a library")[0]["built"]), ["a.whl"])
+        run, status = self.plan(fault="only a library")
+        self.assertEqual((list(run["built"]), run["not_checked"], status), (["a.whl"], [], 0))
         self.wheel("2", 2020)
         run, done = self.deploy(fault="only a library")
         self.assertEqual((done.returncode, run["deployed"], len(run["findings"])), (1, False, 1))

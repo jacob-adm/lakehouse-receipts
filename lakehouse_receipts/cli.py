@@ -4,6 +4,7 @@ import argparse
 import datetime
 import json
 import os
+import shlex
 import signal
 import sys
 
@@ -131,7 +132,15 @@ def tests_text(paper):
     return "\n".join(lines)
 
 
-def plan_text(paper):
+def approval(arguments, code):
+    """The command that deploys the saved plan from the same folder. A variable can be a secret, so it is left open."""
+    words = ["lakehouse-receipts", "deploy", arguments.save, "--approve", code]
+    words += ["--project", arguments.project] if arguments.project != "." else []
+    words += ["--profile", arguments.profile] if arguments.profile else []
+    return shlex.join(words) + "".join(f" --var {shlex.quote(v.partition('=')[0])}=..." for v in arguments.variables)
+
+
+def plan_text(paper, arguments):
     lines, marks = [], {"create": "+", "delete": "-", "recreate": "-/+", "update": "~"}
     for run in paper["runs"]:
         lines.append(f"{'deployed' if run['deployed'] else 'target'} {run['target']}, commit {run['commit'][:12]}")
@@ -143,7 +152,7 @@ def plan_text(paper):
                     lines.append(f"        {change['field']}: {held} to {change.get('new', 'not set')}")
         for name, how in run["files"].items():
             if how != "same":
-                lines.append(f"  {'+' if how == 'new' else '~':<3} {name}: {how} file")
+                lines.append(f"  {({'new': '+', 'deleted': '-'}).get(how, '~'):<3} {name}: {how} file")
         same = sum(r["action"] == "skip" for r in run["resources"])
         lines.append(f"  unchanged: {same} resource(s), {list(run['files'].values()).count('same')} file(s)")
         lines += [f"  {f['severity']:<6} {f['message']}" for f in run["findings"]]
@@ -151,8 +160,7 @@ def plan_text(paper):
         if any(f["rule"].endswith(".changed-since-plan") for f in run["findings"]):
             lines.append("nothing was deployed; make a new plan")
         elif run["code"] and not run["deployed"]:
-            lines.append(f"to approve: lakehouse-receipts deploy {plain(paper['asked']['save'])} "
-                         f"--approve {run['code']}")
+            lines.append(f"to approve: {plain(approval(arguments, run['code']))}")
     return "\n".join(lines)
 
 
@@ -268,7 +276,7 @@ def main(argv=None):
     if arguments.json or arguments.audit_json:
         print(json.dumps(audit(paper) if arguments.audit_json else paper, indent=2))
     elif not errors:
-        print((tests_text if testing else plan_text if bundling else text)(paper))
+        print(plan_text(paper, arguments) if bundling else (tests_text if testing else text)(paper))
     for error in paper["errors"]:
         print(f"lakehouse-receipts: {error}", file=sys.stderr)
     return paper["exit"]

@@ -54,7 +54,7 @@ Six situations were tried on a trial workspace with CLI 1.33.0 and a bundle with
 | A source file is edited | the edited code ran | approved code | refused |
 | A setting in the bundle is edited | approved setting | approved setting | refused |
 | An operator changes the job in the workspace | not tried | overwritten, no message | refused |
-| An operator had edited an uploaded file | not tried | overwritten, no message | shown in the plan |
+| An operator had edited an uploaded file | the edit stays, no message | overwritten, no message | shown in the plan, then replaced |
 | Only code changed | "0 to change" | "0 to change" | shown in the plan |
 | A wheel is built again | same content | same content | same content |
 

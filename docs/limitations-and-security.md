@@ -44,7 +44,9 @@
 - **Files over 10 MB** cannot be read back. They are reported as not checked. So are built files
   that go to a volume.
 - It reads each uploaded file with one request, so a bundle with hundreds of files takes a while.
-- Files that are in the workspace folder and not in the project are not looked at.
+- Files in the workspace folder that no deployment uploaded are not looked at.
+- `deploy` first removes two cache files of the Databricks CLI, `sync-snapshots` and `deployment.json` in
+  `.databricks/bundle/TARGET`. With them, the CLI skips a file that was edited in the workspace only.
 - Tested with CLI 1.33.0, jobs and schemas, on one trial workspace.
 
 ## Security

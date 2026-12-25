@@ -68,7 +68,7 @@ serverless environment. If your project depends on `pyspark`, install its other 
 | `--save FILE` | Save the plan to a new file, readable by you only, and print the code that approves it. In the project it would be uploaded, so it must be outside or ignored by git. The same goes for `--receipt`. |
 
 It shows each resource that would change, with the value in the workspace and the new one, and each
-file that would be new or replaced. Exit status 1 means that something needs a look before approval:
+file that would be new, replaced or deleted. Exit status 1 means that something needs a look before approval:
 a delete, an edit made in the workspace that would be lost, or a file that is not committed.
 
 ## deploy
@@ -150,6 +150,6 @@ not), `environment`, `count`, `deselected`, `seconds`, and `tests` with the outc
 message of each one.
 
 A run of `plan` or `deploy` has `target`, `commit`, `code`, `deployed`, `resources` with their changes,
-`files` (each `new`, `changed` or `same`) and `built`.
+`files` (each `new`, `changed`, `deleted` or `same`) and `built`.
 
 A receipt records what the tool saw. It is not signed.
