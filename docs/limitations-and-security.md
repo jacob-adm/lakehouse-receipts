@@ -22,10 +22,28 @@
   reported when more failed attempts left rows than iterations ended failed.
 - **A job started by a Run Job task** is its own run. Check that run.
 
+## Limitations of `test`
+
+- **Only pytest, Python and serverless jobs.** Notebooks, pipelines and classic clusters are not covered.
+- **A green run speaks for its environment version.** Name the one your job uses.
+- **It tests files, not a deployed job.** Job parameters, permissions of another run-as identity and
+  the job's own dependency list are not part of the run.
+- **7.5 MB is the most it uploads**, after compression. Name a smaller folder with `--project`.
+- **Tests run one after the other**, in one process, and write where they write: data that a test
+  creates in your catalog stays there.
+- **A test can lie.** The results come from the process that ran the project's code.
+
 ## Security
 
-- It sends only GET requests and SQL statements that start with SELECT, and the tests check every
-  request. Queries run as you, and appear in the query history.
+- `repair`, `sweep` and `access` send only GET requests and SQL statements that start with SELECT, and
+  the tests check every request. Queries run as you, and appear in the query history.
 - It stores no credentials. The Databricks CLI holds the sign-in.
 - Names from the workspace are quoted in SQL and printed without control characters.
+- `test` creates and deletes one folder in your workspace home, and starts and can cancel one run. It
+  uploads only files that git tracks. A secret that is committed is uploaded with them.
+- A user name or password inside an address given to `--install` is left out of the receipt and the
+  messages. It is in the uploaded folder until that is deleted, and other forms of secret are not
+  recognised, so prefer an index that needs none.
+- What a test prints stays in the output of the run on Databricks. Its failure message, which can hold
+  data, is also in the receipt.
 - Receipts name jobs, owners and tables. Keep them out of public places.

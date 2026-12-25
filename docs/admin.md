@@ -12,7 +12,11 @@ Run it as a service principal or a user with:
 | USE SCHEMA on `system.lakeflow`, SELECT on `system.lakeflow.job_task_run_timeline` | `sweep` only |
 | USE CATALOG, USE SCHEMA and SELECT on the data | the history of each table |
 
-It reads table history, not rows. Databricks has no narrower grant for that than read access to
+`test` needs none of these. It needs serverless compute for jobs, a home folder in the workspace,
+and a package index that the job can reach. It runs the project's code as the person or service
+principal that is signed in, and leaves one one-time run in the run history.
+
+`repair` and `sweep` read table history, not rows. Databricks has no narrower grant for that than read access to
 the table, so give it to a principal you trust with the data.
 
 `lakehouse-receipts access` tests the first four. It was tested as a workspace admin; the list
