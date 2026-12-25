@@ -462,6 +462,17 @@ class Contents(Shop):
         self.assertEqual(self.found(self.plan()[0]), [
             ("file-edited-in-workspace", "etl.py in the workspace is not a version from git and will be overwritten")])
 
+    def test_a_file_that_is_no_notebook_beside_or_after_one(self):
+        self.commit(**{"etl.ipynb": json.dumps({"cells": []}), "old.ipynb": json.dumps({"cells": []})})
+        self.deployed()
+        self.git("rm", "-q", "old.ipynb")
+        self.commit(**{"etl.yml": "a: 1\n", "old.py": "print(1)\n"})
+        run, status = self.plan()
+        self.assertEqual((status, {n: h for n, h in run["files"].items() if h != "same"}),
+                         (0, {"etl.yml": "new", "old.ipynb": "deleted", "old.py": "new"}))
+        run, done = self.deploy()
+        self.assertEqual((done.returncode, run["findings"]), (0, []))
+
     def test_a_deleted_file_beside_a_notebook_made_in_the_workspace(self):
         self.commit(**{"old.yml": "a: 1\n"})
         self.deployed()

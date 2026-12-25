@@ -208,8 +208,9 @@ class Bundle(Workspace):
         gone = sorted(sent.keys() - set(names))
         # A notebook has no file type in the workspace: etl may be the deleted etl.py or the new etl.ipynb.
         books = {os.path.splitext(n)[0]: n for n, d in data.items() if is_notebook(Path(n), d)}
-        self.plain = {n for n in gone if not sent[n] or os.path.splitext(n)[0] in books}
-        self.converted = {books[os.path.splitext(n)[0]]: n for n in self.plain if sent[n]}
+        self.plain = data.keys() - books.values() | {
+            n for n in gone if not sent[n] or os.path.splitext(n)[0] in books}
+        self.converted = {books[os.path.splitext(n)[0]]: n for n in self.plain & set(gone) if sent[n]}
         return {"format": FORMAT, "workspace": host, "target": self.target, "folder": self.folder, "plan": plan,
                 "files": {n: digest(d) for n, d in data.items()}, "same": {n: essence(n, d) for n, d in data.items()},
                 "built": built, "gone": gone, "there": self.there(names + gone, self.folder, self.plain)}
