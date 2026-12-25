@@ -2,8 +2,8 @@
 
 [![Release](https://img.shields.io/github/v/release/jacob-adm/lakehouse-receipts?style=flat-square&color=0F6378&label=release)](https://github.com/jacob-adm/lakehouse-receipts/releases/latest) [![Python](https://img.shields.io/badge/python-%3E%3D3.9-0F6378?style=flat-square)](https://github.com/jacob-adm/lakehouse-receipts/blob/main/pyproject.toml) [![License](https://img.shields.io/badge/license-Apache--2.0-0F6378?style=flat-square)](https://github.com/jacob-adm/lakehouse-receipts#license) [![Tests](https://github.com/jacob-adm/lakehouse-receipts/actions/workflows/test.yml/badge.svg)](https://github.com/jacob-adm/lakehouse-receipts/actions/workflows/test.yml)
 
-Checks Databricks job runs before and after repair, runs tests on Databricks, and leaves a receipt
-for each check.
+Checks Databricks job runs before and after repair, runs tests on Databricks, deploys only what was
+approved, and leaves a receipt for each check.
 
 When a Databricks job fails, a task may already have written its rows. Repairing the run starts
 that task again from the beginning, and so does an automatic retry. If the task appends, the same
@@ -26,6 +26,13 @@ Databricks Connect, eight tests were written whose result depends on the place, 
 that was never declared or a file name in the wrong case. The laptop gave the wrong answer on seven
 of them. See
 [how it compares](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/other-tools.md#databricks-connect).
+
+The fourth: **is this deployment still what was approved?** The Databricks CLI can save a bundle plan
+and deploy it later. In a trial, code that was edited after the plan was saved ran under that plan.
+An operator's change to the job was overwritten without a word, and a plan in which only code had
+changed said that nothing would change. `plan` shows all of that, and `deploy` refuses when anything
+differs. See
+[the comparison](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/other-tools.md#databricks-cli).
 
 It prints the same result format, `audit-result/1`, as the
 [suite-gate](https://github.com/jacob-adm/suite-gate) audit tools, and suite-gate can check it.
@@ -55,12 +62,17 @@ A small project tested on Databricks (address replaced). Its suite passes on a M
 
 <p align="center"><img src="https://raw.githubusercontent.com/jacob-adm/lakehouse-receipts/main/docs/screenshots/test.svg" alt="lakehouse-receipts test: two tests passed and one failed because a file name is in the wrong case"></p>
 
+A plan for a small bundle, after an operator changed the job and a file in the workspace:
+
+<p align="center"><img src="https://raw.githubusercontent.com/jacob-adm/lakehouse-receipts/main/docs/screenshots/plan.svg" alt="lakehouse-receipts plan: one changed resource, one changed file, and two findings about edits in the workspace that would be overwritten"></p>
+
 ## Requirements
 
 - Python 3.9 or later. No other packages.
 - The [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install), signed in. Tested with 1.33.0.
 - For `repair` and `sweep`: a SQL warehouse, tables in Unity Catalog and read access to two system tables.
-- For `test`: git, and serverless compute for jobs. See [For admins](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/admin.md).
+- For `test`: git, and serverless compute for jobs.
+- For `plan` and `deploy`: a bundle that uses the direct engine, which is the only one since CLI 1.20. See [For admins](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/admin.md).
 
 ## Install
 
@@ -103,12 +115,18 @@ write would be lost. It never runs it.
 `test` works differently. It uploads the files git tracks to a new folder in your workspace home,
 runs pytest in one serverless job, reads the results and deletes the folder.
 
+`plan` compares the bundle with the workspace: the resources, every file, and what somebody changed
+there. It saves all of it to one file and prints a short code. `deploy` takes the file and the code,
+compares everything again, lets the Databricks CLI apply the saved plan, and checks the result.
+
 ## Commands
 
 ```text
 lakehouse-receipts repair RUN_ID [--table CATALOG.SCHEMA.TABLE]...   is this failed run safe to repair?
 lakehouse-receipts sweep [--days N] [--limit N]                      check every recent run with a failed task
 lakehouse-receipts test [PATH]... [--install ARGUMENTS]...           do the tests pass on Databricks?
+lakehouse-receipts plan [--target NAME] [--save FILE]                what would a bundle deployment change?
+lakehouse-receipts deploy FILE --approve CODE                        deploy that plan, if nothing changed since
 lakehouse-receipts access                                            test each permission the checks need
 ```
 

@@ -16,6 +16,6 @@ runs the uploaded project here, with the real pytest. No network is used.
 ## Changes
 
 - Keep to the standard library.
-- Send only reads, except in `testing.py`. The tests fail on any other request.
+- Send only reads, except in `testing.py` and in `deploy`. The tests fail on any other request.
 - A write that cannot be classified or traced must never count as repeatable.
 - Change [Commands](docs/commands.md) in the same commit as the behaviour it describes.

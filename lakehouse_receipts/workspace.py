@@ -3,6 +3,7 @@
 
 Only two kinds of request leave this module: GET, and a SQL statement that starts with SELECT.
 """
+import base64
 import json
 import os
 import subprocess
@@ -19,13 +20,18 @@ def identifier(*parts):
     return ".".join("`" + part.replace("`", "``") + "`" for part in parts)
 
 
+def content(answer):
+    """The bytes of an exported file."""
+    return base64.b64decode(answer.get("content") or "")
+
+
 class Workspace:
     def __init__(self, profile=None, warehouse=None, timeout=300):
         self.profile = profile
         self.timeout = timeout
         self._warehouse = warehouse or os.environ.get("DATABRICKS_WAREHOUSE_ID")
 
-    def _cli(self, *arguments, body=None):
+    def _cli(self, *arguments, body=None, cwd=None, lines=False):
         command = ["databricks", *arguments, "--output", "json"]
         if self.profile:
             command += ["--profile", self.profile]
@@ -33,7 +39,7 @@ class Workspace:
             command += ["--json", "@-"]
         try:
             done = subprocess.run(command, input="" if body is None else json.dumps(body),
-                                  capture_output=True, text=True, timeout=self.timeout)
+                                  capture_output=True, text=True, timeout=self.timeout, cwd=cwd)
         except FileNotFoundError:
             raise ReadError("the Databricks CLI (databricks) is not on PATH") from None
         except OSError as error:
@@ -45,7 +51,7 @@ class Workspace:
             raise ReadError(next((x for x in lines if x.startswith("Error")), lines[-1] if lines else
                                  f"databricks {arguments[0]} failed"))
         try:
-            return json.loads(done.stdout)
+            return [json.loads(x) for x in done.stdout.splitlines()] if lines else json.loads(done.stdout)
         except ValueError:
             raise ReadError(f"databricks {arguments[0]} did not print JSON") from None
 

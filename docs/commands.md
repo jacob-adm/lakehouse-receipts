@@ -1,14 +1,14 @@
 # Commands
 
-Every command signs in through the Databricks CLI. `test` uploads files and starts a job; the others
-only read.
+Every command signs in through the Databricks CLI. `test` uploads files and starts a job, and
+`deploy` deploys a bundle; the others only read.
 
 | Option | Meaning |
 |:--|:--|
 | `--profile NAME` | Databricks CLI profile. Default: the CLI's own default. |
-| `--warehouse ID` | SQL warehouse for the queries; not for `test`. Default: `DATABRICKS_WAREHOUSE_ID`, or the only one there is. |
+| `--warehouse ID` | SQL warehouse for the queries of `repair`, `sweep` and `access`. Default: `DATABRICKS_WAREHOUSE_ID`, or the only one there is. |
 
-`repair`, `sweep` and `test` also take:
+All but `access` also take:
 
 | Option | Meaning |
 |:--|:--|
@@ -56,6 +56,36 @@ What it does:
 An install that changes `pyspark` or `databricks-connect` stops the run: they belong to the
 serverless environment. If your project depends on `pyspark`, install its other dependencies only.
 
+## plan
+
+`lakehouse-receipts plan` shows what deploying a bundle would do. It only reads.
+
+| Option | Meaning |
+|:--|:--|
+| `--project DIR` | The folder with `databricks.yml`. Default: this one. |
+| `--target NAME` | The bundle target. Default: the bundle's own default. |
+| `--var NAME=VALUE` | The value of a bundle variable. Repeatable. |
+| `--save FILE` | Save the plan to a new file, readable by you only, and print the code that approves it. In the project it would be uploaded, so it must be outside or ignored by git. The same goes for `--receipt`. |
+
+It shows each resource that would change, with the value in the workspace and the new one, and each
+file that would be new, replaced or deleted. Exit status 1 means that something needs a look before approval:
+a delete, an edit made in the workspace that would be lost, or a file that is not committed.
+
+## deploy
+
+`lakehouse-receipts deploy FILE --approve CODE` deploys a saved plan. Give the same `--project` and
+`--var`; the target comes from the file.
+
+1. Checks that the code belongs to the file.
+2. Reads the bundle and the workspace again. If a file, a built wheel, a resource, a file in the
+   workspace or the target differs, it names the difference, deploys nothing and exits 1.
+3. Runs `databricks bundle deploy --plan` with the saved plan. That deletes without asking, so read
+   the plan first.
+4. Compares the files in the workspace with the approved ones and plans once more. Exit status 0
+   means that all of it is as approved. If the deployment failed, the status is 2.
+
+An interrupt is passed on to the Databricks CLI, and `deploy` waits until it has ended.
+
 ## access
 
 Tests the sign-in, the warehouse and each permission, and exits 2 if one is missing. Databricks
@@ -82,6 +112,14 @@ lists only the job runs you may view, so seeing none counts as missing.
 | `tests-not-run` | medium | Tests were found and not run, for example because another file could not be loaded. |
 | `test-skipped` | low | A test was skipped. |
 | `not-cleaned-up` | low | The uploaded folder could not be deleted, or a run may still be going. |
+| `resource-deleted` | high | The deployment deletes a resource. |
+| `resource-recreated` | high | The deployment deletes a resource and creates it again. |
+| `changed-since-plan` | high | Something differs from the approved plan. Nothing was deployed. |
+| `not-as-approved` | high | After the deployment, a file or resource is not as approved. |
+| `resource-renamed` | medium | A resource gets another name or id. |
+| `workspace-change-overwritten` | medium | A setting was changed in the workspace, and the deployment replaces it. |
+| `file-edited-in-workspace` | medium | A file in the workspace is not a version from git, and the deployment replaces it. |
+| `file-not-committed` | low | A file that would be uploaded differs from the last commit. |
 | `write-undone` | info | A failed task's rows were removed since, by RESTORE to a version or by replacing the table. |
 | `repeatable` | info | A failed task only replaced data. |
 
@@ -110,5 +148,8 @@ A run of `test` has other fields: `commit` (`unknown` without one), `changed` (w
 differed from it), `sha256` and `files` (what was uploaded), `untracked` and `left_out` (what was
 not), `environment`, `count`, `deselected`, `seconds`, and `tests` with the outcome, time and
 message of each one.
+
+A run of `plan` or `deploy` has `target`, `commit`, `code`, `deployed`, `resources` with their changes,
+`files` (each `new`, `changed`, `deleted` or `same`) and `built`.
 
 A receipt records what the tool saw. It is not signed.

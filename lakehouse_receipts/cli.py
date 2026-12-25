@@ -4,10 +4,12 @@ import argparse
 import datetime
 import json
 import os
+import shlex
 import signal
 import sys
 
 from lakehouse_receipts import __version__
+from lakehouse_receipts.deploying import Bundle, deploy, keep_out, plan
 from lakehouse_receipts.inspect import Inspector, plain
 from lakehouse_receipts.runner import SIGN_IN
 from lakehouse_receipts.testing import Bench, test
@@ -29,7 +31,8 @@ def table_name(text):
 
 def parser():
     top = argparse.ArgumentParser(prog="lakehouse-receipts", description="Checks Databricks job runs before and "
-                                  "after repair, runs tests on Databricks, and leaves a receipt for each check.")
+                                  "after repair, runs tests on Databricks, deploys only "
+                                  "what was approved, and leaves a receipt for each check.")
     top.add_argument("--version", action="version", version=f"lakehouse-receipts {__version__}")
     commands = top.add_subparsers(dest="command", required=True)
     shared = argparse.ArgumentParser(add_help=False)
@@ -50,8 +53,8 @@ def parser():
     sweep.add_argument("--days", type=positive, default=7, help="how far back (default 7)")
     sweep.add_argument("--limit", type=positive, default=200, help="most runs to check, newest first (default 200)")
     tests = commands.add_parser("test", parents=[signed_in, results], help="run a project's pytest tests as a "
-                                "serverless job", description="Uploads the files git tracks, runs pytest in one serverless job, "
-                                "and deletes the files again.")
+                                "serverless job", description="Uploads the files git tracks, runs pytest in one "
+                                "serverless job, and deletes the files again.")
     tests.add_argument("paths", nargs="*", metavar="PATH", help="test files, folders or ids (default: all)")
     tests.add_argument("--project", default=".", metavar="DIR", help="folder to upload (default: this one)")
     tests.add_argument("--install", action="append", default=[], metavar="ARGUMENTS", help="arguments for pip install, "
@@ -63,6 +66,20 @@ def parser():
                        "one your job uses (default 4)")
     tests.add_argument("--minutes", type=positive, default=30, help="time limit of the run (default 30)")
     tests.add_argument("--allow-skipped", action="store_true", help="do not report skipped tests")
+    bundle = argparse.ArgumentParser(add_help=False)
+    bundle.add_argument("--project", default=".", metavar="DIR", help="folder with databricks.yml (default: this one)")
+    bundle.add_argument("--var", dest="variables", action="append", default=[], metavar="NAME=VALUE",
+                        help="value of a bundle variable; repeatable")
+    planned = commands.add_parser("plan", parents=[signed_in, results, bundle], help="what would a bundle deployment "
+                                  "change?", description="Shows the resources, the files and what would be "
+                                  "overwritten. It only reads.")
+    planned.add_argument("--target", metavar="NAME", help="bundle target (default: the bundle's own default)")
+    planned.add_argument("--save", metavar="FILE", help="save the plan to a new file and print the code to approve it")
+    deployed = commands.add_parser("deploy", parents=[signed_in, results, bundle], help="deploy one approved plan",
+                                   description="Deploys a saved plan if nothing has changed since, and checks the "
+                                   "result.")
+    deployed.add_argument("saved", metavar="FILE", help="the file that plan --save wrote")
+    deployed.add_argument("--approve", required=True, metavar="CODE", help="the code that plan --save printed")
     commands.add_parser("access", parents=[shared], help="test each permission the checks need")
     return top
 
@@ -71,7 +88,7 @@ def receipt(arguments, host, reports, notes, errors):
     findings = [f for r in reports for f in r["findings"]]
     asked = {"command": arguments.command}
     for name in ("run_id", "days", "limit", "paths", "install", "keyword", "marker", "environment", "minutes",
-                 "allow_skipped"):
+                 "allow_skipped", "target", "save", "saved", "approve"):
         if hasattr(arguments, name):
             asked[name] = getattr(arguments, name)
     if asked.get("install"):
@@ -112,6 +129,38 @@ def tests_text(paper):
                 lines.append(f"  {number} file(s) not uploaded: {reason}")
         lines += [f"  {f['severity']:<6} {f['message']}" for f in run["findings"]]
         lines.append(f"  {plain(run['url'])}")
+    return "\n".join(lines)
+
+
+def approval(arguments, code):
+    """The command that deploys the saved plan from the same folder. A variable can be a secret, so it is left open."""
+    words = ["lakehouse-receipts", "deploy", arguments.save, "--approve", code]
+    words += ["--project", arguments.project] if arguments.project != "." else []
+    words += ["--profile", arguments.profile] if arguments.profile else []
+    return shlex.join(words) + "".join(f" --var {shlex.quote(v.partition('=')[0])}=..." for v in arguments.variables)
+
+
+def plan_text(paper, arguments):
+    lines, marks = [], {"create": "+", "delete": "-", "recreate": "-/+", "update": "~"}
+    for run in paper["runs"]:
+        lines.append(f"{'deployed' if run['deployed'] else 'target'} {run['target']}, commit {run['commit'][:12]}")
+        for item in run["resources"]:
+            if item["action"] != "skip":
+                lines.append(f"  {marks.get(item['action'], '~'):<3} {item['name']}: {item['action']}")
+                for change in item["changes"]:
+                    held = change.get("remote", "not set")
+                    lines.append(f"        {change['field']}: {held} to {change.get('new', 'not set')}")
+        for name, how in run["files"].items():
+            if how != "same":
+                lines.append(f"  {({'new': '+', 'deleted': '-'}).get(how, '~'):<3} {name}: {how} file")
+        same = sum(r["action"] == "skip" for r in run["resources"])
+        lines.append(f"  unchanged: {same} resource(s), {list(run['files'].values()).count('same')} file(s)")
+        lines += [f"  {f['severity']:<6} {f['message']}" for f in run["findings"]]
+        lines += [f"  not checked: {note}" for note in run["not_checked"]]
+        if any(f["rule"].endswith(".changed-since-plan") for f in run["findings"]):
+            lines.append("nothing was deployed; make a new plan")
+        elif run["code"] and not run["deployed"]:
+            lines.append(f"to approve: {plain(approval(arguments, run['code']))}")
     return "\n".join(lines)
 
 
@@ -171,12 +220,23 @@ def access(workspace):
 def main(argv=None):
     arguments = parser().parse_args(argv)
     testing = arguments.command == "test"
-    workspace = (Bench(arguments.profile) if testing else Workspace(arguments.profile, arguments.warehouse))
+    bundling = arguments.command in ("plan", "deploy")
+    if bundling:
+        workspace = Bundle(arguments.profile, arguments.project, getattr(arguments, "target", None),
+                           arguments.variables)
+    else:
+        workspace = Bench(arguments.profile) if testing else Workspace(arguments.profile, arguments.warehouse)
     if arguments.command == "access":
         return access(workspace)
     host, reports, notes, errors = "unknown", [], [], []
     try:
-        host = workspace.host()
+        if bundling and arguments.receipt:
+            receipt_file, arguments.receipt = arguments.receipt, None
+            keep_out(arguments.project, receipt_file)
+            arguments.receipt = receipt_file
+        if getattr(arguments, "save", None):
+            keep_out(arguments.project, arguments.save)
+        host = "unknown" if bundling else workspace.host()
         inspector = Inspector(workspace)
         if testing:
             signal.signal(signal.SIGTERM, signal.default_int_handler)  # a CI system stops a job this way
@@ -184,6 +244,10 @@ def main(argv=None):
                       for x in (flag, value)]
             reports = [test(workspace, arguments.project, arguments.install, choice + arguments.paths,
                             arguments.environment, arguments.minutes, arguments.allow_skipped)]
+        elif arguments.command == "plan":
+            reports = [plan(workspace, arguments.save)]
+        elif arguments.command == "deploy":
+            reports = [deploy(workspace, arguments.saved, arguments.approve)]
         elif arguments.command == "repair":
             reports = [inspector.run(arguments.run_id, arguments.table)]
         else:
@@ -198,6 +262,8 @@ def main(argv=None):
         errors.append("interrupted")
     if testing and errors:
         errors += workspace.problems
+    if bundling:
+        host, notes = workspace.where, workspace.notes
     paper = receipt(arguments, host, reports, notes, errors)
     if arguments.receipt:
         try:
@@ -210,7 +276,7 @@ def main(argv=None):
     if arguments.json or arguments.audit_json:
         print(json.dumps(audit(paper) if arguments.audit_json else paper, indent=2))
     elif not errors:
-        print(tests_text(paper) if testing else text(paper))
+        print(plan_text(paper, arguments) if bundling else (tests_text if testing else text)(paper))
     for error in paper["errors"]:
         print(f"lakehouse-receipts: {error}", file=sys.stderr)
     return paper["exit"]

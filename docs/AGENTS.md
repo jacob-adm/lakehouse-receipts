@@ -1,7 +1,7 @@
 # lakehouse-receipts for coding agents
 
 Run `repair` before you repair, or suggest repairing, a failed Databricks job run. Run `test` before
-you say that code works on Databricks.
+you say that code works on Databricks. Run `plan` before a bundle is deployed.
 
 ## Ground rules
 
@@ -29,6 +29,14 @@ lakehouse-receipts test --audit-json
 It uploads the files git tracks and runs them on Databricks as the signed-in user, which costs
 money: ask first if you were not told to run it. Exit status 0 means that every chosen test ran and
 passed. Say so if `-k`, `-m`, a path or `--allow-skipped` narrowed the choice.
+
+```sh
+lakehouse-receipts plan --target NAME --save ../plan.json
+```
+
+Show the output to a person and wait for their approval. The code is not a secret and proves nothing
+about who approved: never pass it to `deploy` on your own decision. If `deploy` refuses, make a new
+plan and ask again.
 
 ## Verify
 
