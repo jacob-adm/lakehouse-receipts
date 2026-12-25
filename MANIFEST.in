@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+graft tests
+graft docs
+global-exclude __pycache__ *.py[cod]
+include CONTRIBUTING.md SECURITY.md
+include .github/workflows/test.yml .github/workflows/suite-gate.yml .github/suite-gate-rules.json

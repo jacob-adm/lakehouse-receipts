@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lakehouse-receipts"
+version = "0.1.0"
+description = "Checks Databricks job runs before and after repair, and leaves a receipt for each check."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.scripts]
+lakehouse-receipts = "lakehouse_receipts.cli:run"
+
+[project.urls]
+Homepage = "https://github.com/jacob-adm/lakehouse-receipts"
+
+[tool.setuptools]
+packages = ["lakehouse_receipts"]

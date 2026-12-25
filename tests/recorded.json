@@ -1,0 +1,317 @@
+{
+ "run": {
+  "job_id": 620753336560224,
+  "run_id": 513608738342236,
+  "run_name": "nightly-orders",
+  "start_time": 1798200376732,
+  "end_time": 1798200461761,
+  "state": {
+   "life_cycle_state": "INTERNAL_ERROR",
+   "result_state": "FAILED",
+   "state_message": "Task call_api failed with message: Workload failed, see run output for details. This caused all downstream tasks to get skipped.",
+   "user_cancelled_or_timedout": false
+  },
+  "trigger": "ONE_TIME",
+  "run_type": "JOB_RUN",
+  "creator_user_name": "ana@example.com",
+  "run_page_url": "https://example.cloud.databricks.com/?o=1234567890#job/620753336560224/run/513608738342236",
+  "tasks": [
+   {
+    "run_id": 263741334807010,
+    "task_key": "upsert_customers",
+    "attempt_number": 0,
+    "state": {
+     "life_cycle_state": "TERMINATED",
+     "result_state": "FAILED",
+     "state_message": "Workload failed, see run output for details",
+     "user_cancelled_or_timedout": false
+    },
+    "start_time": 1798200414352,
+    "end_time": 1798200447806,
+    "depends_on": [
+     {
+      "task_key": "setup"
+     }
+    ]
+   },
+   {
+    "run_id": 514965973569510,
+    "task_key": "call_api",
+    "attempt_number": 0,
+    "state": {
+     "life_cycle_state": "TERMINATED",
+     "result_state": "FAILED",
+     "state_message": "Workload failed, see run output for details",
+     "user_cancelled_or_timedout": false
+    },
+    "start_time": 1798200414667,
+    "end_time": 1798200436411,
+    "depends_on": [
+     {
+      "task_key": "setup"
+     }
+    ]
+   },
+   {
+    "run_id": 668438346021639,
+    "task_key": "load_events",
+    "attempt_number": 0,
+    "state": {
+     "life_cycle_state": "TERMINATED",
+     "result_state": "FAILED",
+     "state_message": "Workload failed, see run output for details",
+     "user_cancelled_or_timedout": false
+    },
+    "start_time": 1798200414555,
+    "end_time": 1798200443850,
+    "depends_on": [
+     {
+      "task_key": "setup"
+     }
+    ]
+   },
+   {
+    "run_id": 1066626975805270,
+    "task_key": "load_events",
+    "attempt_number": 1,
+    "state": {
+     "life_cycle_state": "TERMINATED",
+     "result_state": "FAILED",
+     "state_message": "Workload failed, see run output for details",
+     "user_cancelled_or_timedout": false
+    },
+    "start_time": 1798200446489,
+    "end_time": 1798200461248,
+    "depends_on": [
+     {
+      "task_key": "setup"
+     }
+    ]
+   },
+   {
+    "run_id": 280860247757790,
+    "task_key": "load_orders",
+    "attempt_number": 0,
+    "state": {
+     "life_cycle_state": "TERMINATED",
+     "result_state": "FAILED",
+     "state_message": "Workload failed, see run output for details",
+     "user_cancelled_or_timedout": false
+    },
+    "start_time": 1798200414264,
+    "end_time": 1798200444641,
+    "depends_on": [
+     {
+      "task_key": "setup"
+     }
+    ]
+   },
+   {
+    "run_id": 793862135697609,
+    "task_key": "rebuild_totals",
+    "attempt_number": 0,
+    "state": {
+     "life_cycle_state": "TERMINATED",
+     "result_state": "FAILED",
+     "state_message": "Workload failed, see run output for details",
+     "user_cancelled_or_timedout": false
+    },
+    "start_time": 1798200414448,
+    "end_time": 1798200442369,
+    "depends_on": [
+     {
+      "task_key": "setup"
+     }
+    ]
+   },
+   {
+    "run_id": 151428746310953,
+    "task_key": "setup",
+    "attempt_number": 0,
+    "state": {
+     "life_cycle_state": "TERMINATED",
+     "result_state": "SUCCESS",
+     "state_message": "",
+     "user_cancelled_or_timedout": false
+    },
+    "start_time": 1798200376758,
+    "end_time": 1798200413899
+   }
+  ]
+ },
+ "history": {
+  "workspace.receipts_demo.orders": [
+   [
+    "0",
+    "CREATE OR REPLACE TABLE",
+    "{\"partitionBy\": \"[]\", \"clusterBy\": \"[]\", \"description\": null, \"isManaged\": \"true\", \"statsOnLoad\": \"false\", \"clusterByAuto\": \"true\"}",
+    "1085207506048579",
+    "263033822330431",
+    "{}",
+    "1798200336042"
+   ],
+   [
+    "1",
+    "CREATE OR REPLACE TABLE",
+    "{\"partitionBy\": \"[]\", \"clusterBy\": \"[]\", \"description\": null, \"isManaged\": \"true\", \"statsOnLoad\": \"false\", \"clusterByAuto\": \"true\"}",
+    "513608738342236",
+    "151428746310953",
+    "{}",
+    "1798200401340"
+   ],
+   [
+    "2",
+    "WRITE",
+    "{\"partitionBy\": \"[]\", \"clusterBy\": \"[]\", \"statsOnLoad\": \"true\", \"mode\": \"Append\", \"clusteringOnWriteStatus\": null}",
+    "513608738342236",
+    "280860247757790",
+    "{\"numFiles\":\"8\",\"numOutputRows\":\"100\",\"numOutputBytes\":\"8682\"}",
+    "1798200435313"
+   ]
+  ],
+  "workspace.receipts_demo.customers": [
+   [
+    "0",
+    "CREATE OR REPLACE TABLE",
+    "{\"partitionBy\": \"[]\", \"clusterBy\": \"[]\", \"description\": null, \"isManaged\": \"true\", \"statsOnLoad\": \"false\", \"clusterByAuto\": \"true\"}",
+    "1085207506048579",
+    "263033822330431",
+    "{}",
+    "1798200338929"
+   ],
+   [
+    "1",
+    "CREATE OR REPLACE TABLE",
+    "{\"partitionBy\": \"[]\", \"clusterBy\": \"[]\", \"description\": null, \"isManaged\": \"true\", \"statsOnLoad\": \"false\", \"clusterByAuto\": \"true\"}",
+    "513608738342236",
+    "151428746310953",
+    "{}",
+    "1798200403655"
+   ],
+   [
+    "2",
+    "MERGE",
+    "{\"predicate\": \"[\\\"(id#10204L = id#10206L)\\\"]\", \"clusterBy\": \"[]\", \"matchedPredicates\": \"[{\\\"actionType\\\":\\\"update\\\"}]\", \"statsOnLoad\": \"true\", \"notMatchedBySourcePredicates\": \"[]\", \"notMatchedPredicates\": \"[{\\\"actionType\\\":\\\"insert\\\"}]\", \"clusteringOnWriteStatus\": null}",
+    "513608738342236",
+    "263741334807010",
+    "{\"numTargetRowsCopied\":\"0\",\"numTargetRowsDeleted\":\"0\",\"numTargetBytesRemoved\":\"0\",\"numTargetDeletionVectorsAdded\":\"0\",\"numTargetRowsMatchedUpdated\":\"0\",\"numTargetRowsMatchedDeleted\":\"0\",\"numTargetRowsUpdated\":\"0\",\"numTargetChangeFilesAdded\":\"0\",\"numTargetRowsNotMatchedBySourceDeleted\":\"0\",\"rewriteTimeMs\":\"909\",\"numTargetFilesAdded\":\"8\",\"numTargetBytesAdded\":\"8682\",\"executionTimeMs\":\"6189\",\"materializeSourceTimeMs\":\"3033\",\"numTargetRowsInserted\":\"100\",\"numTargetDeletionVectorsUpdated\":\"0\",\"scanTimeMs\":\"2115\",\"numOutputRows\":\"100\",\"numTargetDeletionVectorsRemoved\":\"0\",\"numTargetRowsNotMatchedBySourceUpdated\":\"0\",\"numSourceRows\":\"100\",\"numTargetFilesRemoved\":\"0\"}",
+    "1798200438696"
+   ]
+  ],
+  "workspace.receipts_demo.daily_totals": [
+   [
+    "0",
+    "CREATE OR REPLACE TABLE",
+    "{\"partitionBy\": \"[]\", \"clusterBy\": \"[]\", \"description\": null, \"isManaged\": \"true\", \"statsOnLoad\": \"false\", \"clusterByAuto\": \"true\"}",
+    "1085207506048579",
+    "263033822330431",
+    "{}",
+    "1798200340789"
+   ],
+   [
+    "1",
+    "CREATE OR REPLACE TABLE",
+    "{\"partitionBy\": \"[]\", \"clusterBy\": \"[]\", \"description\": null, \"isManaged\": \"true\", \"statsOnLoad\": \"false\", \"clusterByAuto\": \"true\"}",
+    "513608738342236",
+    "151428746310953",
+    "{}",
+    "1798200405057"
+   ],
+   [
+    "2",
+    "WRITE",
+    "{\"partitionBy\": \"[]\", \"clusterBy\": \"[]\", \"statsOnLoad\": \"true\", \"mode\": \"Overwrite\", \"clusteringOnWriteStatus\": null}",
+    "513608738342236",
+    "793862135697609",
+    "{\"numFiles\":\"8\",\"numRemovedFiles\":\"0\",\"numRemovedBytes\":\"0\",\"numDeletionVectorsRemoved\":\"0\",\"numOutputRows\":\"100\",\"numOutputBytes\":\"8682\"}",
+    "1798200436074"
+   ]
+  ],
+  "workspace.receipts_demo.events": [
+   [
+    "0",
+    "CREATE OR REPLACE TABLE",
+    "{\"partitionBy\": \"[]\", \"clusterBy\": \"[]\", \"description\": null, \"isManaged\": \"true\", \"statsOnLoad\": \"false\", \"clusterByAuto\": \"true\"}",
+    "1085207506048579",
+    "263033822330431",
+    "{}",
+    "1798200342723"
+   ],
+   [
+    "1",
+    "CREATE OR REPLACE TABLE",
+    "{\"partitionBy\": \"[]\", \"clusterBy\": \"[]\", \"description\": null, \"isManaged\": \"true\", \"statsOnLoad\": \"false\", \"clusterByAuto\": \"true\"}",
+    "513608738342236",
+    "151428746310953",
+    "{}",
+    "1798200406382"
+   ],
+   [
+    "2",
+    "WRITE",
+    "{\"partitionBy\": \"[]\", \"clusterBy\": \"[]\", \"statsOnLoad\": \"true\", \"mode\": \"Append\", \"clusteringOnWriteStatus\": null}",
+    "513608738342236",
+    "668438346021639",
+    "{\"numFiles\":\"8\",\"numOutputRows\":\"100\",\"numOutputBytes\":\"8746\"}",
+    "1798200436309"
+   ],
+   [
+    "3",
+    "WRITE",
+    "{\"partitionBy\": \"[]\", \"clusterBy\": \"[]\", \"statsOnLoad\": \"true\", \"mode\": \"Append\", \"clusteringOnWriteStatus\": null}",
+    "513608738342236",
+    "1066626975805270",
+    "{\"numFiles\":\"8\",\"numOutputRows\":\"100\",\"numOutputBytes\":\"8690\"}",
+    "1798200454702"
+   ]
+  ]
+ },
+ "loop": {
+  "task": {
+   "task_key": "loop",
+   "run_id": 572149309009449,
+   "attempt_number": 0,
+   "state": {
+    "result_state": "FAILED"
+   },
+   "for_each_task": {
+    "stats": {
+     "task_run_stats": {
+      "total_iterations": 2,
+      "scheduled_iterations": 2,
+      "active_iterations": 0,
+      "failed_iterations": 1,
+      "succeeded_iterations": 1,
+      "completed_iterations": 2
+     }
+    }
+   }
+  },
+  "iterations": [
+   {
+    "run_id": 779198473251750,
+    "task_key": "loop_iteration",
+    "attempt_number": 0,
+    "state": {
+     "result_state": "SUCCESS"
+    }
+   },
+   {
+    "run_id": 780334294264362,
+    "task_key": "loop_iteration",
+    "attempt_number": 0,
+    "state": {
+     "result_state": "FAILED"
+    }
+   },
+   {
+    "run_id": 922283563540448,
+    "task_key": "loop_iteration",
+    "attempt_number": 1,
+    "state": {
+     "result_state": "FAILED"
+    }
+   }
+  ]
+ }
+}
