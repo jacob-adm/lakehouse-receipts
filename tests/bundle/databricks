@@ -55,7 +55,7 @@ def stored(new):
     """Databricks keeps a dashboard in another form than it was sent, and gives each version an etag."""
     board = json.loads(new["serialized_dashboard"])
     for dataset in board["datasets"]:
-        dataset["schema"] = new.get("dataset_schema")
+        dataset.setdefault("schema", new.get("dataset_schema"))
     text = json.dumps(board, indent=3)
     return {**new, "serialized_dashboard": text, "etag": str(len(text) * 7), "published": True}
 
@@ -68,6 +68,8 @@ def dashboard(new, old, remote):
         same = want == old[field] and (field != "published" or remote[field])
         shown = [f"sha256:{hash(v)}" if field != "published" else v for v in (old[field], want, remote[field])]
         changes[field] = {"action": "skip" if same else "update", **dict(zip(("old", "new", "remote"), shown))}
+    if new["dataset_schema"] != old["dataset_schema"]:
+        changes["dataset_schema"] = {"action": "update", "old": old["dataset_schema"], "new": new["dataset_schema"]}
     action = "update" if any(c["action"] != "skip" for c in changes.values()) else "skip"
     return {"action": action, "changes": changes, "remote_state": remote,
             **({} if action == "skip" else {"new_state": {"value": new}})}
@@ -80,7 +82,7 @@ def planned():
         if new is None or old is None:
             found[name] = {"action": "delete"} if new is None else {"action": "create", "new_state": {"value": new}}
             continue
-        if name.startswith("dashboards."):
+        if name.startswith("dashboards.") and name.count(".") == 1:
             found[name] = dashboard(new, old, remote)
             continue
         changes = {"version_id": {"action": "skip", "old": memory["serial"], "new": memory["serial"] + 1}}
@@ -111,7 +113,13 @@ if arguments[:2] == ["api", "post"] and arguments[2] == "/api/2.0/sql/statements
         fail("the warehouse was not found")
     if asked.get("on_wait_timeout") and "slow" in text and text.startswith("SELECT"):
         say({"statement_id": "1", "status": {"state": "CANCELED"}})
-    if "nope" in text or "associative_filter" in text:
+    if "COUNT(`*`)" in text:
+        wrong = "[UNRESOLVED_COLUMN] A column with name `*` cannot be resolved."
+    elif "BIN_FLOOR" in text:
+        wrong = "[UNRESOLVED_ROUTINE] Cannot resolve routine `BIN_FLOOR`."
+    elif "identifier(:p)" in text and "value" not in asked["parameters"][0]:
+        wrong = "[NOT_A_CONSTANT_STRING.NULL] must be NOT NULL"
+    elif "nope" in text or "associative_filter" in text:
         wrong = "\n[UNRESOLVED_COLUMN] A column with name `nope` cannot be resolved.\nmore"
     elif "secret" in text:
         wrong = "[INSUFFICIENT_PERMISSIONS] no SELECT on secret"
@@ -186,7 +194,7 @@ if what == "sync" and "--dry-run" in arguments:
 if what == "deploy" and "--auto-approve" in arguments:
     plan = json.loads(Path(option("--plan")).read_text())
     if "--force" not in arguments and any(memory["state"][k]["etag"] != memory["remote"][k]["etag"] for k in
-                                          memory["state"] if k.startswith("dashboards.")):
+                                          memory["state"] if k in ("dashboards.sales",)):
         fail('dashboard "sales" has been modified remotely')
     if fault == "slow":
         import time
@@ -232,7 +240,7 @@ if what == "deploy" and "--auto-approve" in arguments:
             continue
         if entry["action"] == "delete":
             del memory["state"][name], memory["remote"][name]
-        elif entry["action"] != "skip" and name.startswith("dashboards."):
+        elif entry["action"] != "skip" and name == "dashboards.sales":
             memory["remote"][name] = stored(entry["new_state"]["value"])
             memory["state"][name] = {**entry["new_state"]["value"], **{
                 k: memory["remote"][name][k] for k in ("etag", "published")}}

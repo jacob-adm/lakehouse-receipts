@@ -236,14 +236,19 @@ def edited(entry):
     return ((entry.get("changes") or {}).get("etag") or {}).get("action") == "update"
 
 
+def is_dashboard(name):
+    """dashboards.sales is one, dashboards.sales.permissions is not."""
+    return name.startswith("dashboards.") and name.count(".") == 1
+
+
 def dashboards(plan):
     """The parts of each dashboard that the deployment changes."""
     found = {}
     for key, entry in (plan.get("plan") or {}).items():
         name = key.partition("resources.")[2]
         new, there = ((entry.get("new_state") or {}).get("value") or {}), entry.get("remote_state") or {}
-        if name.startswith("dashboards.") and new and there:
-            found[name] = changed(there.get("serialized_dashboard"), new.get("serialized_dashboard"))
+        if is_dashboard(name) and new and there:
+            found[name] = changed(there, new)
     return found
 
 
@@ -344,7 +349,7 @@ def plan(bundle, save):
             report.add("workspace-change-overwritten", f"{name} was edited in the workspace and will be overwritten"
                        + (f". The deployment makes these changes to it: {listed}" if listed else ""), name)
         for field, change in entry["changes"].items():
-            if "etag" in (raw.get("changes") or {}) and (field.startswith("serialized_") or edited(raw)
+            if "etag" in (raw.get("changes") or {}) and (field.startswith(("serialized_", "dataset_")) or edited(raw)
                                                          and field in ("etag", "published")):
                 continue
             old, new, remote = (change.get(w) for w in VALUES)  # the CLI leaves out what is not set
@@ -354,7 +359,7 @@ def plan(bundle, save):
                 report.add("workspace-change-overwritten", f"{name}: {field} was {how}", name)
     held = (bundle.summary.get("resources") or {}).get("dashboards") or {}
     for name, entry in resources(seen["plan"]).items():
-        if name.startswith("dashboards.") and entry["action"] != "delete":
+        if is_dashboard(name) and entry["action"] != "delete":
             new = (seen["plan"]["plan"]["resources." + name].get("new_state") or {}).get("value")
             tested = Tester(bundle, name, new or held.get(name.partition(".")[2]) or {}).run()
             for rule, words in (("dashboard-broken", tested.broken), ("dashboard-empty", tested.empty)):

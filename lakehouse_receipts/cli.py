@@ -154,7 +154,9 @@ def plan_text(paper, arguments):
                 for change in item["changes"]:
                     if "parts" in item and change["field"].startswith(("serialized_", "etag")):
                         continue
-                    held = change.get("remote", "not set")
+                    # The workspace gives no value for the default catalog and schema of a dashboard.
+                    held = change.get("remote", change.get("old", "not set") if change["field"].startswith("dataset_")
+                                      else "not set")
                     lines.append(f"        {change['field']}: {held} to {change.get('new', 'not set')}")
         for name, how in run["files"].items():
             if how != "same":

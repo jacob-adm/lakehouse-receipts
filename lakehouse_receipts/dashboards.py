@@ -41,12 +41,13 @@ def dataset_title(dataset):
     return f"dataset {json.dumps(dataset.get('displayName') or dataset.get('name'), ensure_ascii=False)}"
 
 
-def parts(board):
-    """Each part by its id, with its name and its content. Databricks adds the default schema to a dataset."""
+def parts(board, state):
+    """Each part by its id, with its name and its content. Databricks writes the default schema into each dataset."""
     found = {}
     for dataset in board.get("datasets") or []:
         rest = {k: v for k, v in dataset.items() if k not in ("queryLines", "query", "catalog", "schema")}
-        found["dataset", dataset.get("name")] = dataset_title(dataset), [query(dataset), rest]
+        place = [dataset.get(k) or state.get(f"dataset_{k}") for k in ("catalog", "schema")]
+        found["dataset", dataset.get("name")] = dataset_title(dataset), [query(dataset), place, rest]
     for page, item in widgets(board):
         found["chart", page.get("name"), item["widget"].get("name")] = title(page, item["widget"]), item
     rest = {k: v for k, v in board.items() if k not in ("datasets", "pages")}
@@ -57,7 +58,7 @@ def parts(board):
 
 def changed(there, here):
     """What a deployment does to the parts of a dashboard."""
-    old, new = parts(parsed(there)), parts(parsed(here))
+    old, new = (parts(parsed(state.get("serialized_dashboard")), state) for state in (there, here))
     return [{"part": (new.get(key) or old[key])[0],
              "how": "added" if key not in old else "removed" if key not in new else "changed"}
             for key in {**old, **new} if key not in old or key not in new or old[key][1] != new[key][1]]
@@ -94,10 +95,16 @@ class Tester:
         return self.workspace.ask(text, self.warehouse, sent, dataset.get("catalog") or self.state.get("dataset_catalog"),
                                   dataset.get("schema") or self.state.get("dataset_schema"))
 
-    def fails(self, what, error, wrapped):
-        """A refusal by Databricks is a finding, unless it can come from the way it was tested."""
+    def fails(self, what, error, wrapped=False, complete=True):
+        """A refusal by Databricks is a finding, unless it can come from the way it was tested.
+
+        A chart can call functions that only the app has. Without a default value a parameter is sent as NULL,
+        which some clauses do not take."""
         words = str(error)
-        if "PERMISSION" in words or "INVALID_PARAMETER" in words or (wrapped and "PARSE_SYNTAX_ERROR" in words):
+        if "PERMISSION" in words or "INVALID_PARAMETER" in words \
+                or wrapped and ("PARSE_SYNTAX_ERROR" in words or "UNRESOLVED_ROUTINE" in words) \
+                or not complete and not any(x in words for x in ("UNRESOLVED_COLUMN", "TABLE_OR_VIEW_NOT_FOUND",
+                                                                 "PARSE_SYNTAX_ERROR")):
             self.notes.append(f"{self.name}: {what} could not be tested: {words}")
         else:
             self.broken.append(f"{what} does not work: {words}")
@@ -114,7 +121,7 @@ class Tester:
         try:
             self.ask("EXPLAIN " + text, dataset, sent)
         except QueryError as error:
-            self.fails(what, error, False)
+            self.fails(what, error, complete=complete)
             return  # every chart on it fails for the same reason
         own = [str(c.get(k)) for c in dataset.get("columns") or [] for k in ("name", "displayName") if c.get(k)]
         for name, asked in charts:
@@ -123,12 +130,13 @@ class Tester:
                 self.notes.append(f"{self.name}: {name} was not tested: it uses a calculation kept in the dashboard")
                 continue
             if fields:
-                listed = ", ".join(f"{f['expression']} AS {identifier(f['name'])}" for f in fields)
+                # The app writes a count of rows as COUNT(`*`), which SQL takes for a column with that name.
+                listed = ", ".join(f"{f['expression'].replace('(`*`)', '(*)')} AS {identifier(f['name'])}" for f in fields)
                 group = "" if asked.get("disaggregated") else " GROUP BY ALL"
                 try:
                     self.ask(f"EXPLAIN SELECT {listed} FROM ({text}\n){group}", dataset, sent)
                 except QueryError as error:
-                    self.fails(name, error, True)
+                    self.fails(name, error, True, complete)
         if not complete:
             self.notes.append(f"{self.name}: {what} was not asked for a row: a parameter has no fixed default value")
             return

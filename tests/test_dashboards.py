@@ -101,6 +101,7 @@ class Dashboards(Shop):
                 (board(**declared(defaultSelection={"values": {"values": [{"value": "now-1d/d"}]}})), "no fixed default"),
                 (board(**declared(defaultSelection={"range": {}})), "a range or several values"),
                 (board(**declared(complexType="MULTI")), "a range or several values"),
+                (board(field="BIN_FLOOR(`n`, 5)", disaggregated=False), "could not be tested: [UNRESOLVED_ROUTINE]"),
                 (board(field="MEASURE(`x`)"), "a calculation kept in the dashboard"),
                 (board(field="`x`", columns=[{"displayName": "x", "expression": "1"}]), "a calculation kept")):
             self.show(thing)
@@ -121,6 +122,34 @@ class Dashboards(Shop):
         self.assertEqual(asked["parameters"], [{"name": "p", "type": "TIMESTAMP", "value": "2026-01-01"}])
         self.show(board(field="COUNT_IF(`associative_filter_predicate_group`)"))
         self.assertEqual(self.plan()[1], 0)
+
+    def test_a_name_that_has_no_default_value(self):
+        self.show(board("select n from identifier(:p)", parameters=[{"keyword": "p", "dataType": "STRING"}]))
+        run, status = self.plan()
+        self.assertEqual((status, run["findings"], len(run["not_checked"])), (1, [], 1))
+        self.assertIn("NOT_A_CONSTANT_STRING", run["not_checked"][0])
+
+    def test_a_count_of_rows(self):
+        self.show(board(field="COUNT(`*`)", disaggregated=False))
+        self.assertEqual(self.plan()[1], 0)
+
+    def test_permissions_are_no_dashboard(self):
+        self.show(board())
+        both = json.loads((self.project / "resources.json").read_text())
+        both["dashboards.sales.permissions"] = {"level": "CAN_READ"}
+        self.commit(**{"resources.json": json.dumps(both)})
+        run, status = self.plan()
+        self.assertEqual((status, run["not_checked"], len(run["resources"])), (0, [], 2))
+        self.deployed()
+
+    def test_a_dataset_that_reads_from_another_schema(self):
+        self.show(board())
+        self.deployed()
+        for thing, state in ((board(schema="other"), {}), (board(), {"dataset_schema": "other"})):
+            self.show(thing, **state)
+            run, status = self.plan()
+            self.assertEqual((status, run["resources"][0]["parts"]), (0, [{"part": 'dataset "sales"', "how": "changed"}]))
+        self.assertIn('dataset_schema: "shop" to "other"', self.call("plan").stdout)
 
     def test_the_changed_parts_are_named_and_nobody_is_blamed(self):
         self.show(board())
