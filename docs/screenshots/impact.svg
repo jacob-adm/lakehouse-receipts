@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="879" height="341" viewBox="0 0 879 341" role="img" aria-label="lakehouse-receipts impact">
+<title>lakehouse-receipts impact</title>
+<rect x="0.5" y="0.5" width="878" height="340" rx="8" fill="#0d1117" stroke="#30363d"/>
+<path d="M0.5 34V8.5a8 8 0 0 1 8-8h862a8 8 0 0 1 8 8V34z" fill="#161b22"/>
+<circle cx="18" cy="17" r="6" fill="#ff5f57"/>
+<circle cx="38" cy="17" r="6" fill="#febc2e"/>
+<circle cx="58" cy="17" r="6" fill="#28c840"/>
+<text x="439.5" y="21" text-anchor="middle" fill="#8b949e" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">lakehouse-receipts impact</text>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">
+<text x="18" y="62" fill="#7ee787" xml:space="preserve">$ lakehouse-receipts impact workspace.shop.sales --rename price=amount</text>
+<text x="18" y="82" fill="#e6edf3" xml:space="preserve">workspace.shop.sales: rename price to amount</text>
+<text x="18" y="102" fill="#e6edf3" xml:space="preserve">  looked at 2 views, 1 function, 2 saved queries</text>
+<text x="18" y="122" fill="#e6edf3" xml:space="preserve">  high   function workspace.shop.average_price would stop working:</text>
+<text x="18" y="142" fill="#e6edf3" xml:space="preserve">         [UNRESOLVED_COLUMN.WITH_SUGGESTION] A column, variable, or function parameter with name</text>
+<text x="18" y="162" fill="#e6edf3" xml:space="preserve">         `price` cannot be resolved. Did you mean one of the following? [`id`, `day`, `region`,</text>
+<text x="18" y="182" fill="#e6edf3" xml:space="preserve">         `amount`]. SQLSTATE: 42703; line 1 pos 173; (owner ana@example.com)</text>
+<text x="18" y="202" fill="#e6edf3" xml:space="preserve">  high   query Revenue this month would stop working: it reads view workspace.shop.daily_revenue</text>
+<text x="18" y="222" fill="#e6edf3" xml:space="preserve">         (owner ana@example.com)</text>
+<text x="18" y="242" fill="#e6edf3" xml:space="preserve">  high   view workspace.shop.daily_revenue would stop working: [UNRESOLVED_COLUMN.WITH_SUGGESTION]</text>
+<text x="18" y="262" fill="#e6edf3" xml:space="preserve">         A column, variable, or function parameter with name `price` cannot be resolved. Did you</text>
+<text x="18" y="282" fill="#e6edf3" xml:space="preserve">         mean one of the following? [`id`, `day`, `region`, `amount`]. SQLSTATE: 42703; line 1 pos</text>
+<text x="18" y="302" fill="#e6edf3" xml:space="preserve">         183; (owner ana@example.com)</text>
+<text x="18" y="322" fill="#8b949e" xml:space="preserve"># exit status 1</text>
+</g></svg>

@@ -8,7 +8,7 @@ Run it as a service principal or a user with:
 |:--|:--|
 | CAN USE on one SQL warehouse | the queries |
 | CAN VIEW on the jobs to check | the runs, tasks and attempts |
-| USE CATALOG and USE SCHEMA on `system.access`, SELECT on `system.access.table_lineage` | the tables each job writes |
+| USE CATALOG and USE SCHEMA on `system.access`, SELECT on `system.access.table_lineage` | the tables each job writes, and what read a table, for `impact` |
 | USE SCHEMA on `system.lakeflow`, SELECT on `system.lakeflow.job_task_run_timeline` | `sweep` only |
 | USE CATALOG, USE SCHEMA and SELECT on the data | the history of each table, and `impact` |
 

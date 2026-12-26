@@ -1,8 +1,8 @@
 # Security
 
-lakehouse-receipts uses the sign-in of the Databricks CLI. `repair`, `sweep`, `plan` and `access` only read.
-`test` uploads the project, runs it as one job and deletes the upload. `deploy` deploys a bundle through the
-Databricks CLI.
+lakehouse-receipts uses the sign-in of the Databricks CLI. `repair`, `sweep`, `plan`, `impact` and `access`
+only read. `test` uploads the project, runs it as one job and deletes the upload. `deploy` deploys a
+bundle through the Databricks CLI.
 What it does not protect against is in
 [Limitations and security](docs/limitations-and-security.md).
 
