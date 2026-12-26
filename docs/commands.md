@@ -6,7 +6,7 @@ Every command signs in through the Databricks CLI. `test` uploads files and star
 | Option | Meaning |
 |:--|:--|
 | `--profile NAME` | Databricks CLI profile. Default: the CLI's own default. |
-| `--warehouse ID` | SQL warehouse for the queries of `repair`, `sweep` and `access`. Default: `DATABRICKS_WAREHOUSE_ID`, or the only one there is. |
+| `--warehouse ID` | SQL warehouse for the queries of `repair`, `sweep`, `access` and `impact`. Default: `DATABRICKS_WAREHOUSE_ID`, or the only one there is. |
 
 All but `access` also take:
 

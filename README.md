@@ -69,6 +69,11 @@ A plan for a small bundle, after an operator changed the job and a file in the w
 
 <p align="center"><img src="https://raw.githubusercontent.com/jacob-adm/lakehouse-receipts/main/docs/screenshots/plan.svg" alt="lakehouse-receipts plan: one changed resource, one changed file, and two findings about edits in the workspace that would be overwritten"></p>
 
+A small table before one of its columns is renamed (address replaced, long lines wrapped). A second
+view and a query do not use the column, so they are not named:
+
+<p align="center"><img src="https://raw.githubusercontent.com/jacob-adm/lakehouse-receipts/main/docs/screenshots/impact.svg" alt="lakehouse-receipts impact: one function, one view and one saved query would stop working if the column price were renamed to amount"></p>
+
 ## Requirements
 
 - Python 3.9 or later. No other packages.

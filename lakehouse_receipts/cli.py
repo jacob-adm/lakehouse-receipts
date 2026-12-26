@@ -40,7 +40,8 @@ def renamed(text):
 def parser():
     top = argparse.ArgumentParser(prog="lakehouse-receipts", description="Checks Databricks job runs before and "
                                   "after repair, runs tests on Databricks, deploys only "
-                                  "what was approved, and leaves a receipt for each check.")
+                                  "what was approved, names what a table change would break, and leaves "
+                                  "a receipt for each check.")
     top.add_argument("--version", action="version", version=f"lakehouse-receipts {__version__}")
     commands = top.add_subparsers(dest="command", required=True)
     shared = argparse.ArgumentParser(add_help=False)

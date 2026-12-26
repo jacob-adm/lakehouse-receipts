@@ -1,7 +1,8 @@
 # lakehouse-receipts for coding agents
 
 Run `repair` before you repair, or suggest repairing, a failed Databricks job run. Run `test` before
-you say that code works on Databricks. Run `plan` before a bundle is deployed.
+you say that code works on Databricks. Run `plan` before a bundle is deployed, and `impact` before a
+column is renamed or dropped.
 
 ## Ground rules
 
