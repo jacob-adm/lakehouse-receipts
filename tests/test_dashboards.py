@@ -155,6 +155,13 @@ class Dashboards(Shop):
             self.show(board(text))
             self.assertIn("it is not a SELECT", self.plan()[0]["not_checked"][0])
 
+    def test_a_whole_number_as_default(self):
+        for value, kind in (("10", "INT"), ("10000000000", "BIGINT")):
+            self.show(board("select n from sales limit :p", parameters=[{"keyword": "p", "dataType": "INTEGER", "defaultSelection": {
+                "values": {"values": [{"value": value}]}}}]))
+            self.plan()
+            self.assertEqual(self.statements()[-1]["parameters"][0]["type"], kind)
+
     def test_a_count_of_rows(self):
         self.show(board(field="COUNT(`*`)", disaggregated=False))
         self.assertEqual(self.plan()[1], 0)

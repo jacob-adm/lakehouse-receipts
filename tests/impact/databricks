@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Stands in for the Databricks CLI when `impact` runs. SQLite plays the warehouse, so a column that is
+not there is really not found. The file workspace.json holds the views, functions, queries and dashboards."""
+import json
+import os
+import re
+import sqlite3
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+home, arguments = Path(os.environ["WORKSPACE_FOLDER"]), sys.argv[1:]
+held = json.loads((home / "workspace.json").read_text())
+
+
+def say(answer):
+    print(json.dumps(answer))
+    sys.exit(0)
+
+
+def fail(message):
+    print("Error: " + message, file=sys.stderr)
+    sys.exit(1)
+
+
+def flat(text):
+    """main.shop.sales is one name here, because SQLite has no catalogs."""
+    part = r"`?(\w+)`?"
+    text = re.sub(rf"(?<![\w.`'])`?main`?\.{part}\.{part}", lambda m: f'"main.{m[1]}.{m[2]}"', text)
+    return re.sub(rf"(?<![\w.`'])`?shop`?\.{part}", lambda m: f'"main.shop.{m[1]}"', text)
+
+
+def limits(asked):
+    """LIMIT takes only an INT. SQLite would take anything."""
+    return any(p["type"] != "INT" and f"limit :{p['name']}" in asked["statement"] for p in asked["parameters"])
+
+
+def placed(thing):
+    """The text of a view, with the short name of the table as it was meant when the view was made."""
+    return re.sub(r"(?<![\w.])sales\b(?!\.)", f'"main.{thing.get("home", thing.get("s", "shop"))}.sales"', flat(thing["text"]))
+
+
+def warehouse(schema):
+    base = sqlite3.connect(":memory:")
+    base.execute('CREATE TABLE "main.shop.sales" (day, price, product)')
+    base.execute('CREATE TABLE "main.old.sales" (day, price)')
+    base.execute('CREATE TABLE "main.shop.2024_sales" (day, price)')
+    base.execute(f'CREATE VIEW sales AS SELECT * FROM "main.{schema}.sales"')
+    for f in held["functions"]:
+        for name in (f["n"], f"main.shop.{f['n']}"):
+            base.create_function(name, 1, lambda x: x)
+    for t in held.get("filters", []) + held.get("masks", []):
+        base.execute(f'CREATE TABLE IF NOT EXISTS "main.shop.{t["n"]}" (o)')
+        base.execute(f'CREATE VIEW IF NOT EXISTS {t["n"]} AS SELECT * FROM "main.shop.{t["n"]}"')
+    for v in held["views"]:
+        base.execute(f'CREATE VIEW "main.{v.get("s", "shop")}.{v["n"]}" {v.get("names", "")} AS {placed(v)}')
+        base.execute(f'CREATE VIEW {v["n"]} AS SELECT * FROM "main.{v.get("s", "shop")}.{v["n"]}"')
+    return base
+
+
+def kind(wrong):
+    return "TABLE_OR_VIEW_NOT_FOUND" if "no such table" in wrong or "circular reference: gone__" in wrong else "UNRESOLVED_ROUTINE" if "no such function" in wrong \
+        else "UNRESOLVED_COLUMN" if "no such column" in wrong else "NUM_COLUMNS_MISMATCH" if "number of" in wrong \
+        else "PARSE_SYNTAX_ERROR"
+
+
+def table(columns, rows):
+    say({"statement_id": "1", "status": {"state": "SUCCEEDED"}, "manifest": {"schema": {"columns": [
+        {"name": c} for c in columns]}}, "result": {"data_array": [[r.get(c) for c in columns] for r in rows]}})
+
+
+def error(message):
+    say({"statement_id": "1", "status": {"state": "FAILED", "error": {"message": message}}})
+
+
+if arguments[:2] == ["auth", "describe"]:
+    say({"details": {"host": "https://example.cloud.databricks.com"}})
+if arguments[:2] == ["api", "post"] and arguments[2] == "/api/2.0/sql/statements":
+    asked = json.loads(sys.stdin.read())
+    with open(home / "statements", "a") as log:
+        log.write(json.dumps(asked) + "\n")
+    text, given = asked["statement"], {p["name"]: p.get("value") for p in asked["parameters"]}
+    if text.startswith("EXPLAIN "):
+        if limits(asked):
+            say({"statement_id": "1", "status": {"state": "SUCCEEDED"}, "result": {"data_array": [
+                ["Error occurred during query planning: "], ["[INVALID_LIMIT_LIKE_EXPRESSION.DATA_TYPE] must be integer"]]}})
+        if "secret" in text:
+            say({"statement_id": "1", "status": {"state": "SUCCEEDED"}, "result": {"data_array": [
+                ["Error occurred during query planning: "], ["[INSUFFICIENT_PERMISSIONS] no SELECT on secret"]]}})
+        if re.match(r"EXPLAIN SELECT \* FROM `main`\.`shop`\.`rows`\(", text):  # SQLite has no table functions
+            say({"statement_id": "1", "status": {"state": "SUCCEEDED"}, "result": {"data_array": [["== Physical Plan =="]]}})
+        if re.search(r"(?i)\(select gone__\w+ from|where gone__\w+ >", text):  # Databricks names a column on the left first
+            say({"statement_id": "1", "status": {"state": "SUCCEEDED"}, "result": {"data_array": [
+                ["Error occurred during query planning: "], [f"[UNRESOLVED_COLUMN] {re.search('gone__[a-z0-9]+', text)[0]}"]]}})
+        try:
+            warehouse(asked.get("schema") or "shop").execute("EXPLAIN " + flat(text[8:]).replace("GROUP BY ALL", ""), given)
+        except sqlite3.Error as wrong:
+            say({"statement_id": "1", "status": {"state": "SUCCEEDED"}, "result": {"data_array": [
+                ["Error occurred during query planning: "], [f"[{kind(str(wrong))}] {wrong}"]]}})
+        say({"statement_id": "1", "status": {"state": "SUCCEEDED"}, "result": {"data_array": [["== Physical Plan ==\n"]]}})
+    if text == "SELECT 1":
+        table(["1"], [{"1": "1"}])
+    if "current_catalog()" in text:
+        table(["c", "s"], [{"c": "main", "s": "shop"}])
+    if "information_schema.views" in text:
+        table(["c", "s", "n", "text", "owner"], [{"c": "main", "s": "shop", "owner": "ana", **v, "text": None if v.get(
+            "hidden") else v["text"]} for v in held["views"]])
+    if "information_schema.routines" in text:
+        table(["c", "s", "id", "n", "text", "kind", "owner", "body"], [
+            {"c": "main", "s": "shop", "id": f["n"], "kind": "INT", "owner": "ana", "body": "SQL", **f}
+            for f in held["functions"]])
+    if "information_schema.parameters" in text:
+        table(["c", "s", "id", "n", "kind"], [
+            {"c": "main", "s": "shop", "id": f["n"], "n": "p", "kind": "int"} for f in held["functions"]])
+    if "information_schema.columns" in text:
+        name = f'main.{given["s"]}.{given.get("t") or given.get("n")}'
+        found = warehouse("shop").execute("SELECT name FROM pragma_table_info(?)", [name])
+        table(["n"], [{"n": n} for n, in found])
+    if "row_filters" in text or "column_masks" in text:
+        table(["c", "s", "n", "f", "owner"], [{"c": "main", "s": "shop", "owner": "cy", **g}
+                                              for g in held.get("filters" if "row_filters" in text else "masks", [])])
+    if "information_schema.tables" in text:
+        table(["kind", "n"], held.get("tables", []))
+    if "table_lineage" in text:
+        if held.get("no lineage"):
+            error("[INSUFFICIENT_PERMISSIONS] no SELECT on table_lineage")
+        table(["kind", "n", "last"], held.get("lineage", []))
+if arguments[:2] == ["api", "get"]:
+    place = urlparse(arguments[2])
+    if place.path.startswith("/api/2.1/unity-catalog/"):
+        what, name = place.path.split("/")[-2:]
+        schema, name = name.split(".")[1:]
+        thing = next(x for x in held["views" if what == "tables" else "functions"] if x["n"] == name)
+        if thing.get("no home"):
+            fail("PERMISSION_DENIED: no MANAGE")
+        before = "view." if what == "tables" else ""
+        kept = {before + "catalogAndNamespace.part.0": "main", before + "catalogAndNamespace.part.1":
+                thing.get("home", schema)}
+        if what == "functions":
+            say({"properties": json.dumps(kept), "return_params": {"parameters": [
+                {"name": n} for n in thing.get("returns", [])]}})
+        columns = [c[0] for c in warehouse("shop").execute(placed(thing)).description]
+        if thing.get("mode"):
+            say({"properties": {**kept, "view.schemaMode": thing["mode"]}, "columns": [{"name": c} for c in columns]})
+        kept.update({"view.query.out.numCols": str(len(columns))}, **{
+            f"view.query.out.col.{i}": c for i, c in enumerate(columns)})
+        say({"properties": kept})
+    if place.path == "/api/2.0/sql/warehouses":
+        say({"warehouses": [{"id": "w1", "name": "small"}]})
+    if place.path.startswith("/api/2.0/lakeview/dashboards/"):
+        board = held["dashboards"][int(place.path[-1])]["board"]
+        say({"serialized_dashboard": json.dumps(board)} if board else {})
+    key, things = {"/api/2.0/sql/queries": ("results", [
+        {"id": f"q{i}", **q} for i, q in enumerate(held["queries"])]), "/api/2.2/jobs/list": ("jobs", held["jobs"]),
+                   "/api/2.0/lakeview/dashboards": ("dashboards", [
+                       {"dashboard_id": str(i), "display_name": d["name"], "lifecycle_state": d.get("state", "ACTIVE")}
+                       for i, d in enumerate(held["dashboards"])])}[place.path]
+    at = int(parse_qs(place.query).get("page_token", ["0"])[0])  # one thing on each page
+    say({key: things[at:at + 1], **({"next_page_token": str(at + 1)} if at + 1 < len(things) else {})})
+fail("unexpected request " + json.dumps(arguments))

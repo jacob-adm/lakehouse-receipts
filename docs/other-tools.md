@@ -78,6 +78,14 @@ Tried on 25 December 2026 with a dashboard of two datasets and two charts in a b
 [databricks-validator](https://github.com/godatadriven/databricks-validator) checks the style and
 syntax of the SQL in a dashboard file without a workspace. It cannot know which columns exist.
 
+### Changing a table
+
+Catalog Explorer shows the lineage of a table, and its system table can be queried. Lineage is recorded
+when something runs. In a trial on 25 December 2026, nine things used one column, and half of them had
+never run: lineage named four of the nine. `impact` does not depend on past runs, and tells a query
+that uses the column from one that reads the table without it. Lineage does see notebooks, which
+`impact` only counts, so use both.
+
 ### Repairing a run
 
 Check first, and repair only when nothing was found:

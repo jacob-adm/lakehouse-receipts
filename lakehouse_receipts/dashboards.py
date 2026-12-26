@@ -6,6 +6,7 @@ A query is tested with EXPLAIN, which runs nothing, and then asked for one row.
 import concurrent.futures
 import json
 import re
+from collections import namedtuple
 
 from lakehouse_receipts.workspace import QueryError, ReadError, identifier
 
@@ -89,6 +90,11 @@ def changed(there, here):
             for key in {**old, **new} if key not in old or key not in new or old[key][1] != new[key][1]]
 
 
+def whole(number):
+    """The type for a whole number. LIMIT and date_add take only INT."""
+    return "INT" if re.fullmatch(r"-?\d{1,9}", str(number or 0)) else "BIGINT"
+
+
 def values(dataset):
     """The declared parameters with their default values, and whether each has one. None if they cannot be sent."""
     sent, complete = [], True
@@ -98,7 +104,8 @@ def values(dataset):
             return None, False
         default = [v.get("value") for v in (chosen.get("values") or {}).get("values") or []]
         kind = declared.get("dataType") or "STRING"
-        one = {"name": declared["keyword"], "type": {"INTEGER": "BIGINT", "DATETIME": "TIMESTAMP"}.get(kind, kind)}
+        one = {"name": declared["keyword"], "type": {"INTEGER": whole(default[0] if default else 0),
+                                                     "DATETIME": "TIMESTAMP"}.get(kind, kind)}
         # The app turns a value such as now-1d/d into a date; a query does not take it.
         if default and default[0] is not None and not str(default[0]).startswith("now"):
             one["value"] = str(default[0])
@@ -106,6 +113,66 @@ def values(dataset):
             complete = False
         sent.append(one)
     return sent, complete
+
+
+def why_not(text, sent):
+    """The reason why a query cannot be tested, if there is one."""
+    return "it has no query" if not text else "it has a parameter with a range or several values" if sent is None \
+        else None if ROWS.match(text) else "it is not a SELECT"
+
+
+def unclear(words, wrapped=False, complete=True):
+    """Whether a refusal by Databricks can come from the way a query was tested.
+
+    A chart can call functions that only the app has. Without a default value a parameter is sent as NULL,
+    which some clauses do not take."""
+    return ("PERMISSION" in words or "INVALID_PARAMETER" in words
+            or wrapped and ("PARSE_SYNTAX_ERROR" in words or "UNRESOLVED_ROUTINE" in words)
+            or not complete and not any(x in words for x in ("UNRESOLVED_COLUMN", "TABLE_OR_VIEW_NOT_FOUND",
+                                                             "PARSE_SYNTAX_ERROR")))
+
+
+def chart_query(dataset, asked, text):
+    """The SQL of one chart: None if it asks for no field, False if it uses a calculation kept in the dashboard."""
+    own = {str(c[k]) for c in dataset.get("columns") or [] for k in ("name", "displayName") if c.get(k)}
+    fields = [f for f in asked.get("fields") or [] if ONLY_IN_THE_APP not in f["expression"]]
+    if any("measure(" in f["expression"].lower() or own & names(f["expression"])
+           for f in fields + [x for x in asked.get("filters") or [] if x.get("expression")]):
+        return False
+    # The app writes a count of rows as COUNT(`*`), which SQL takes for a column with that name.
+    listed = ", ".join(f"{f['expression'].replace('(`*`)', '(*)')} AS {identifier(f['name'])}" for f in fields)
+    wanted = [f["expression"] for f in asked.get("filters") or [] if f.get("expression")]
+    where = " WHERE " + " AND ".join(f"({w})" for w in wanted) if wanted else ""
+    return f"SELECT {listed} FROM ({text}\n){where}{'' if asked.get('disaggregated') else ' GROUP BY ALL'}" if fields else None
+
+
+def charts_of(board):
+    """The name and the query of every chart, by the name of its dataset."""
+    charts = {}
+    for page, item in widgets(board):
+        for one in item["widget"].get("queries") or []:
+            asked = one.get("query") or {}
+            charts.setdefault(asked.get("datasetName"), []).append((title(page, item["widget"]), asked))
+    return charts
+
+
+Statement = namedtuple("Statement", "what within test text catalog schema sent complete reason")
+
+
+def statements(board):
+    """Every dataset and chart as a query of its own. `within` names the dataset of a chart."""
+    charts = charts_of(board)
+    for dataset in board.get("datasets") or []:
+        what, whole = dataset_title(dataset), query(dataset)
+        text, (sent, complete) = bare(whole), values(dataset)
+        rest = dataset.get("catalog"), dataset.get("schema"), sent or [], complete
+        reason = why_not(text, sent)
+        yield Statement(what, None, whole, text, *rest, reason)
+        for name, asked in charts.get(dataset.get("name"), []) if not reason else ():
+            made = chart_query(dataset, asked, text)
+            if made is not None:
+                yield Statement(name, what, made or whole, made or text, *rest,
+                                "it uses a calculation kept in the dashboard" if made is False else None)
 
 
 class Tester:
@@ -121,15 +188,9 @@ class Tester:
                                   dataset.get("schema") or self.state.get("dataset_schema"))
 
     def fails(self, what, error, wrapped=False, complete=True):
-        """A refusal by Databricks is a finding, unless it can come from the way it was tested.
-
-        A chart can call functions that only the app has. Without a default value a parameter is sent as NULL,
-        which some clauses do not take."""
+        """A refusal by Databricks is a finding, unless it can come from the way it was tested."""
         words = str(error)
-        if "PERMISSION" in words or "INVALID_PARAMETER" in words \
-                or wrapped and ("PARSE_SYNTAX_ERROR" in words or "UNRESOLVED_ROUTINE" in words) \
-                or not complete and not any(x in words for x in ("UNRESOLVED_COLUMN", "TABLE_OR_VIEW_NOT_FOUND",
-                                                                 "PARSE_SYNTAX_ERROR")):
+        if unclear(words, wrapped, complete):
             self.notes.append(f"{self.name}: {what} could not be tested: {words}")
         else:
             self.broken.append(f"{what} does not work: {words}")
@@ -138,9 +199,8 @@ class Tester:
         what, whole = dataset_title(dataset), query(dataset)
         text = bare(whole)
         sent, complete = values(dataset)
-        if not ROWS.match(text) or sent is None:
-            why = "it has no query" if not text else "it has a parameter with a range or several values" \
-                if sent is None else "it is not a SELECT"
+        why = why_not(text, sent)
+        if why:
             self.notes.append(f"{self.name}: {what} and its {len(charts)} chart quer{'y' if len(charts) == 1 else 'ies'} "
                               f"were not tested: {why}")
             return
@@ -149,18 +209,14 @@ class Tester:
         except QueryError as error:
             self.fails(what, error, complete=complete)
             return  # every chart on it fails for the same reason
-        own = {str(c[k]) for c in dataset.get("columns") or [] for k in ("name", "displayName") if c.get(k)}
         for name, asked in charts:
-            fields = [f for f in asked.get("fields") or [] if ONLY_IN_THE_APP not in f["expression"]]
-            if any("measure(" in f["expression"].lower() or own & names(f["expression"]) for f in fields):
+            made = chart_query(dataset, asked, text)
+            if made is False:
                 self.notes.append(f"{self.name}: {name} was not tested: it uses a calculation kept in the dashboard")
                 continue
-            if fields:
-                # The app writes a count of rows as COUNT(`*`), which SQL takes for a column with that name.
-                listed = ", ".join(f"{f['expression'].replace('(`*`)', '(*)')} AS {identifier(f['name'])}" for f in fields)
-                group = "" if asked.get("disaggregated") else " GROUP BY ALL"
+            if made:
                 try:
-                    self.ask(f"EXPLAIN SELECT {listed} FROM ({text}\n){group}", dataset, sent)
+                    self.ask("EXPLAIN " + made, dataset, sent)
                 except QueryError as error:
                     self.fails(name, error, True, complete)
         if not complete:
@@ -176,11 +232,7 @@ class Tester:
         if not self.board:
             self.notes.append(f"{self.name} was not tested: its definition could not be read")
             return self
-        charts = {}
-        for page, item in widgets(self.board):
-            for one in item["widget"].get("queries") or []:
-                asked = one.get("query") or {}
-                charts.setdefault(asked.get("datasetName"), []).append((title(page, item["widget"]), asked))
+        charts = charts_of(self.board)
         datasets = {d.get("name"): d for d in self.board.get("datasets") or []}
         for missing in charts.keys() - datasets.keys():
             self.broken += [f"{name} does not work: its dataset is not in the dashboard" for name, _ in charts[missing]]

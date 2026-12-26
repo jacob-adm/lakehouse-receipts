@@ -10,6 +10,7 @@ import sys
 
 from lakehouse_receipts import __version__
 from lakehouse_receipts.deploying import Bundle, deploy, keep_out, plan
+from lakehouse_receipts.impact import Impact
 from lakehouse_receipts.inspect import Inspector, plain
 from lakehouse_receipts.runner import SIGN_IN
 from lakehouse_receipts.testing import Bench, test
@@ -27,6 +28,13 @@ def table_name(text):
     if len(parts) != 3 or not all(parts):
         raise argparse.ArgumentTypeError("must be catalog.schema.table")
     return parts
+
+
+def renamed(text):
+    old, _, new = text.partition("=")
+    if not old or not new:
+        raise argparse.ArgumentTypeError("must be OLD=NEW")
+    return old, new
 
 
 def parser():
@@ -82,6 +90,13 @@ def parser():
                                    "result.")
     deployed.add_argument("saved", metavar="FILE", help="the file that plan --save wrote")
     deployed.add_argument("--approve", required=True, metavar="CODE", help="the code that plan --save printed")
+    planned = commands.add_parser("impact", parents=[shared, results], help="what breaks when columns of a table change?",
+                                  description="Finds the views, functions, saved queries and dashboards that would stop "
+                                  "working. It changes nothing.")
+    planned.add_argument("changed", type=table_name, metavar="CATALOG.SCHEMA.TABLE")
+    planned.add_argument("--drop", action="append", default=[], metavar="COLUMN", help="a column to drop; repeatable")
+    planned.add_argument("--rename", action="append", default=[], type=renamed, metavar="OLD=NEW",
+                         help="a column to rename; repeatable")
     commands.add_parser("access", parents=[shared], help="test each permission the checks need")
     return top
 
@@ -90,13 +105,15 @@ def receipt(arguments, host, reports, notes, errors):
     findings = [f for r in reports for f in r["findings"]]
     asked = {"command": arguments.command}
     for name in ("run_id", "days", "limit", "paths", "install", "keyword", "marker", "environment", "minutes",
-                 "allow_skipped", "target", "save", "saved", "approve"):
+                 "allow_skipped", "target", "save", "saved", "approve", "drop", "rename"):
         if hasattr(arguments, name):
             asked[name] = getattr(arguments, name)
     if asked.get("install"):
         asked["install"] = [SIGN_IN.sub("***@", text) for text in asked["install"]]
     if getattr(arguments, "table", None):
         asked["tables"] = [".".join(t) for t in arguments.table]
+    if getattr(arguments, "changed", None):
+        asked["table"] = ".".join(arguments.changed)
     return {"format": "lakehouse-receipt/1", "tool": {"name": "lakehouse-receipts", "version": __version__},
             "created": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "workspace": plain(host), "asked": asked,
@@ -172,6 +189,21 @@ def plan_text(paper, arguments):
     return "\n".join(lines)
 
 
+def impact_text(paper):
+    lines = []
+    for run in paper["runs"]:
+        lines.append(f"{run['table']}: {', '.join(run['change'])}")
+        lines.append("  looked at " + (", ".join(f"{n} {k} quer{'y' if n == 1 else 'ies'}" if k in ("query", "dashboard")
+                                                 else f"{n} {k}{'' if n == 1 else 's'}" for k, n in run["checked"].items())
+                                       or "nothing").replace("query quer", "saved quer"))
+        for f in run["findings"]:
+            owner = f["record"]["owner"]
+            lines.append(f"  {f['severity']:<6} {f['message']}" + (f" (owner {owner})" if owner != "unknown" else ""))
+        if not any(f["rule"].endswith(".would-break") for f in run["findings"]):
+            lines.append("  nothing that was checked would stop working")
+    return "\n".join(lines + [f"  not checked: {n}" for n in paper["not_checked"]])
+
+
 def text(paper):
     lines, sweep = [], paper["asked"]["command"] == "sweep"
     for run in paper["runs"]:
@@ -226,7 +258,10 @@ def access(workspace):
 
 
 def main(argv=None):
-    arguments = parser().parse_args(argv)
+    top = parser()
+    arguments = top.parse_args(argv)
+    if arguments.command == "impact" and not arguments.drop + arguments.rename:
+        top.error("impact needs a --drop or a --rename")
     testing = arguments.command == "test"
     bundling = arguments.command in ("plan", "deploy")
     if bundling:
@@ -256,6 +291,9 @@ def main(argv=None):
             reports = [plan(workspace, arguments.save)]
         elif arguments.command == "deploy":
             reports = [deploy(workspace, arguments.saved, arguments.approve)]
+        elif arguments.command == "impact":
+            impact = Impact(workspace)
+            reports, notes = [impact.run(arguments.changed, arguments.drop, arguments.rename)], impact.notes
         elif arguments.command == "repair":
             reports = [inspector.run(arguments.run_id, arguments.table)]
         else:
@@ -284,7 +322,8 @@ def main(argv=None):
     if arguments.json or arguments.audit_json:
         print(json.dumps(audit(paper) if arguments.audit_json else paper, indent=2))
     elif not errors:
-        print(plan_text(paper, arguments) if bundling else (tests_text if testing else text)(paper))
+        print(plan_text(paper, arguments) if bundling else (tests_text if testing else impact_text
+                                                              if arguments.command == "impact" else text)(paper))
     for error in paper["errors"]:
         print(f"lakehouse-receipts: {error}", file=sys.stderr)
     return paper["exit"]
