@@ -38,6 +38,13 @@ Show the output to a person and wait for their approval. The code is not a secre
 about who approved: never pass it to `deploy` on your own decision. If `deploy` refuses, make a new
 plan and ask again.
 
+```sh
+lakehouse-receipts impact CATALOG.SCHEMA.TABLE --rename OLD=NEW --audit-json
+```
+
+Run it before you write a statement that drops or renames a column. Report each `would-break` with its
+owner, and what was not checked: notebooks are never covered.
+
 ## Verify
 
 ```sh

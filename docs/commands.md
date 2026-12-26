@@ -97,6 +97,32 @@ What it cannot test is listed as not checked, and then the exit status is not 0.
 
 An interrupt is passed on to the Databricks CLI, and `deploy` waits until it has ended.
 
+## impact
+
+`lakehouse-receipts impact CATALOG.SCHEMA.TABLE --drop COLUMN --rename OLD=NEW` names what would stop
+working if the columns were changed. It changes nothing.
+
+| Option | Meaning |
+|:--|:--|
+| `--drop COLUMN` | A column to drop. Repeatable. |
+| `--rename OLD=NEW` | A column to rename. Repeatable. |
+
+1. Reads the definitions of the views and SQL functions, and the saved queries and dashboards of the
+   workspace.
+2. Explains each one that names the table: as it is, with a stand-in that has the same columns, and
+   with a stand-in that has the planned ones. EXPLAIN runs nothing.
+3. Reports what fails only the third time, with its owner if Databricks names one, and then everything
+   that reads one of those views or functions. Short names in a view or function mean what they meant
+   when it was made, which Databricks records. A table whose row filter or column mask is one of those
+   functions is reported too.
+4. Lists what it cannot test, and what reads such a view or function. A view made WITH SCHEMA EVOLUTION
+   is listed here if it would have other columns.
+5. Counts what it cannot check: jobs with code, materialized views, streaming tables and metric views, and the
+   notebooks, jobs and pipelines that lineage saw reading the table in the last 90 days.
+
+Exit status 0 means that nothing would break and nothing was left out. A workspace that has jobs with
+notebooks therefore gives 1.
+
 ## access
 
 Tests the sign-in, the warehouse and each permission, and exits 2 if one is missing. Databricks
@@ -129,6 +155,8 @@ lists only the job runs you may view, so seeing none counts as missing.
 | `not-as-approved` | high | After the deployment, a file or resource is not as approved. |
 | `dashboard-broken` | high | Databricks refuses the query of a dataset or a chart. |
 | `dashboard-empty` | medium | A dataset of a dashboard returns no rows. |
+| `would-break` | high | A view, function, saved query or dashboard would stop working after the planned change. |
+| `already-broken` | low | Something that names the table does not work today. |
 | `resource-renamed` | medium | A resource gets another name or id. |
 | `workspace-change-overwritten` | medium | A setting was changed in the workspace, and the deployment replaces it. |
 | `file-edited-in-workspace` | medium | A file in the workspace is not a version from git, and the deployment replaces it. |
@@ -165,5 +193,7 @@ message of each one.
 A run of `plan` or `deploy` has `target`, `commit`, `code`, `deployed`, `resources` with their changes
 (and for a dashboard its changed `parts`),
 `files` (each `new`, `changed`, `deleted` or `same`) and `built`.
+
+A run of `impact` has `table`, `change` and `checked`, the number of things looked at.
 
 A receipt records what the tool saw. It is not signed.

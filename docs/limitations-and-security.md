@@ -49,16 +49,30 @@
   `.databricks/bundle/TARGET`. With them, the CLI skips a file that was edited in the workspace only.
 - **A dashboard is tested as you**, with your permissions and its default parameter values. A viewer
   can have others. A dataset whose table is made by the same bundle is reported until that table exists.
+- **Wrong numbers are not found.** A chart is tested with its fields and filters, not its totals.
 - **Not tested in a dashboard**, and listed as not checked: datasets with a range or several values
   in a parameter, or without a query of their own, charts on calculations kept in the dashboard, and
-  queries that take more than 50 seconds. A chart that works can still show wrong numbers.
+  queries that take more than 50 seconds.
 - With `--force`, an edit of a dashboard in the seconds between the last comparison and the
   deployment is overwritten.
 - Tested with CLI 1.33.0, jobs, schemas and dashboards, on one trial workspace.
 
+## Limitations of `impact`
+
+- **Notebooks, files and pipelines are counted, not read.** Search them for the column yourself.
+- **Saved queries and dashboards come from one workspace**, views and functions from every catalog you
+  can see. Databricks lists only what you may see and says nothing about the rest, so run it as an admin.
+- **It finds what stops working**, not what gives other results. A `select *` with one column less still
+  works. Of a dashboard it tests the draft, not an older published version.
+- A query with the table's name in a text value, or one that builds a name while it runs, as with
+  `identifier(:name)`, is listed as not checked.
+- Row filters and column masks are found if they are set on a table, not if a policy (`CREATE POLICY`) sets them.
+- Alerts with a query of their own, Genie spaces and tools outside Databricks are not looked at.
+- Tried on one trial workspace with about 30 objects.
+
 ## Security
 
-- `repair`, `sweep`, `plan` and `access` send only GET requests and SQL statements that start with SELECT
+- `repair`, `sweep`, `plan`, `impact` and `access` send only GET requests and SQL statements that start with SELECT
   or EXPLAIN, and
   the tests check every request. Queries run as you, and appear in the query history.
 - It stores no credentials. The Databricks CLI holds the sign-in.

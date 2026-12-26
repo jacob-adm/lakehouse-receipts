@@ -64,6 +64,15 @@ class Workspace:
     def get(self, path, /, **query):
         return self._cli("api", "get", path + ("?" + urlencode(query) if query else ""))
 
+    def pages(self, path, key, **query):
+        """Everything of a list that comes in pages."""
+        answer = self.get(path, **query)
+        while True:
+            yield from answer.get(key) or []
+            if not answer.get("next_page_token"):
+                return
+            answer = self.get(path, page_token=answer["next_page_token"], **query)
+
     def host(self):
         return self._cli("auth", "describe").get("details", {}).get("host") or "unknown"
 

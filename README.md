@@ -10,6 +10,7 @@ Check before you change something on Databricks, and keep the proof.
 | merge a pull request | Do the tests pass where the job will run? | `test` |
 | deploy a bundle | What changes, what would be lost, and does every chart still work? | `plan` |
 | let it go live | Is it still what was approved? | `deploy` |
+| rename or drop a column | Which views, functions, queries and dashboards stop working? | `impact` |
 
 `sweep` looks for damage already done: every recent run that wrote its rows twice. Each command can
 leave a receipt, a JSON file that says what was checked and what was not.
@@ -31,6 +32,10 @@ Each of these was measured on a trial workspace:
   names a missing column, one whose chart uses a missing field, and one with an empty chart, each
   with exit status 0. `plan` names all three.
   [Dashboards](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/other-tools.md#dashboards)
+- **Lineage knows only what has run.** Of nine things that used one column, Databricks lineage named
+  four. `impact` tests the SQL itself. After a real rename it had named all 24 views, functions and
+  queries that broke. It cannot read notebooks, and says how many jobs use them.
+  [Changing a table](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/other-tools.md#changing-a-table)
 
 It prints the same result format, `audit-result/1`, as the
 [suite-gate](https://github.com/jacob-adm/suite-gate) audit tools, and suite-gate can check it.
@@ -68,7 +73,7 @@ A plan for a small bundle, after an operator changed the job and a file in the w
 
 - Python 3.9 or later. No other packages.
 - The [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install), signed in. Tested with 1.33.0.
-- For `repair` and `sweep`: a SQL warehouse, tables in Unity Catalog and read access to two system tables.
+- For `repair`, `sweep` and `impact`: a SQL warehouse, tables in Unity Catalog and read access to two system tables.
 - For `test`: git, and serverless compute for jobs.
 - For `plan` and `deploy`: a bundle that uses the direct engine, which is the only one since CLI 1.20. A SQL warehouse if it has dashboards. See [For admins](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/admin.md).
 
@@ -122,6 +127,10 @@ the app. `plan` then names each dataset and chart that changes, also when somebo
 dashboard in the app, and tests every query. To go back to an older version, check it out from git
 and deploy it.
 
+`impact` finds every view, function, saved query and dashboard that names the table, and has Databricks
+explain each one with a stand-in for the changed table. Nothing is created and no data is read. What
+reads something that breaks is reported too, and what fails already is kept apart.
+
 ## Commands
 
 ```text
@@ -130,6 +139,7 @@ lakehouse-receipts sweep [--days N] [--limit N]                      check every
 lakehouse-receipts test [PATH]... [--install ARGUMENTS]...           do the tests pass on Databricks?
 lakehouse-receipts plan [--target NAME] [--save FILE]                what would a bundle deployment change?
 lakehouse-receipts deploy FILE --approve CODE                        deploy that plan, if nothing changed since
+lakehouse-receipts impact TABLE [--drop COLUMN] [--rename OLD=NEW]   what breaks when columns change?
 lakehouse-receipts access                                            test each permission the checks need
 ```
 
