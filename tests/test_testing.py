@@ -7,7 +7,6 @@ import importlib.util
 import io
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -29,7 +28,7 @@ PASSING = "def test_one(): pass\ndef test_two(): pass\n"
 class Project(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.folder)
+        self.addCleanup(standin.remove, self.folder)
         self.project, self.home = self.folder / "project", self.folder / "home"
         self.home.mkdir()
         self.git("init", "-q", str(self.project), where=self.folder)
@@ -103,13 +102,14 @@ def test_fixed(): pass
 """)
         report, status = self.report()
         self.assertEqual(status, 1)
+        file = os.path.join("tests", "test_a.py")  # the stand-in runs pytest on this system
         self.assertEqual(self.found(report), [
-            ("test-failed", "tests/test_a.py:4 test_wrong: assert (1 + 1) == 3"),
-            ("test-error", "tests/test_a.py:5 test_bad: failed outside the test itself: RuntimeError: no table"),
-            ("test-skipped", "tests/test_a.py:6 test_later was skipped: later")])
+            ("test-failed", f"{file}:4 test_wrong: assert (1 + 1) == 3"),
+            ("test-error", f"{file}:5 test_bad: failed outside the test itself: RuntimeError: no table"),
+            ("test-skipped", f"{file}:6 test_later was skipped: later")])
         self.assertEqual(report["count"], {"passed": 1, "failed": 1, "error": 1, "skipped": 1, "xfailed": 1,
                                            "xpassed": 1, "not_run": 0})
-        self.assertEqual(report["findings"][0]["evidence"], {"path": "tests/test_a.py", "line": 4})
+        self.assertEqual(report["findings"][0]["evidence"], {"path": file, "line": 4})
 
     def test_a_failure_while_clearing_up_after_a_passed_test(self):
         self.write(test_a="import pytest\n@pytest.fixture\ndef f():\n    yield\n    assert 0\ndef test_x(f): pass\n")
@@ -241,7 +241,7 @@ def test_files(): assert sorted(p for p in os.listdir('.') if p not in ('__pycac
         self.write(test_a=PASSING)
         self.write(commit=False, notes="x")
         self.assertEqual((self.report()[0]["changed"], self.report()[0]["untracked"]), (False, 1))
-        shutil.rmtree(self.project / ".git")
+        standin.remove(self.project / ".git")
         self.git("init", "-q")
         self.git("add", "test_a.py")
         report = self.report()[0]
@@ -281,7 +281,7 @@ def test_files(): assert sorted(p for p in os.listdir('.') if p not in ('__pycac
     def test_a_folder_that_cannot_be_used(self):
         done = self.call()
         self.assertEqual((done.returncode, "git tracks no file" in done.stderr), (2, True))
-        shutil.rmtree(self.project / ".git")
+        standin.remove(self.project / ".git")
         done = self.call()
         self.assertEqual((done.returncode, "not a readable git repository" in done.stderr), (2, True))
         self.git("init", "-q")

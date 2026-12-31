@@ -47,8 +47,8 @@ def uploads():
 
 
 def found():
-    return sorted(str(p.relative_to(".")) for p in Path(".").rglob("*")
-                  if p.is_file() and ".git/" not in str(p) and ".databricks/" not in str(p) and not str(p).startswith("dist/"))
+    names = (p.relative_to(".").as_posix() for p in Path(".").rglob("*") if p.is_file())
+    return sorted(n for n in names if ".git/" not in n and ".databricks/" not in n and not n.startswith("dist/"))
 
 
 def stored(new):

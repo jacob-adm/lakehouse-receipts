@@ -27,7 +27,7 @@ JOB = {"jobs.night": {"name": "night", "runs": 1}}
 class Shop(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.folder)
+        self.addCleanup(standin.remove, self.folder)
         self.project, self.home, self.saved = (self.folder / x for x in ("project", "home", "saved.json"))
         self.project.mkdir()
         self.home.mkdir()
@@ -236,7 +236,7 @@ class Plan(Shop):
         self.assertEqual([f["evidence"]["path"] for f in self.plan()[0]["findings"]], ["main.py"])
 
     def test_without_git_and_with_part_of_the_history(self):
-        shutil.rmtree(self.project / ".git")
+        standin.remove(self.project / ".git")
         done = self.call("plan")
         self.assertEqual((done.returncode, "not checked: no git commit" in done.stdout), (1, True))
         self.git("init", "-q")

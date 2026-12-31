@@ -12,6 +12,15 @@ WINDOWS = os.name == "nt"
 BUILT = {}
 
 
+def remove(place):
+    """Deletes a folder, also with the files that git writes read-only, which Windows does not delete."""
+    if WINDOWS:
+        for base, _, files in os.walk(place):
+            for name in files:
+                os.chmod(os.path.join(base, name), 0o600)
+    shutil.rmtree(place)
+
+
 def folder(script):
     """The folder to put on PATH. Windows starts only an .exe, so one is made around the script, as pip does."""
     script = Path(script)
