@@ -76,7 +76,7 @@ view and a query do not use the column, so they are not named:
 
 ## Requirements
 
-- Python 3.9 or later. No other packages.
+- Python 3.9 or later on macOS, Linux or Windows. No other packages.
 - The [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install), signed in. Tested with 1.33.0.
 - For `repair`, `sweep` and `impact`: a SQL warehouse, tables in Unity Catalog and read access to two system tables.
 - For `test`: git, and serverless compute for jobs.

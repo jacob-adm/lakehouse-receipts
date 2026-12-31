@@ -21,7 +21,7 @@ from pathlib import Path
 from lakehouse_receipts.dashboards import Tester, changed
 from lakehouse_receipts.inspect import plain
 from lakehouse_receipts.testing import git
-from lakehouse_receipts.workspace import ReadError, Workspace, content
+from lakehouse_receipts.workspace import ReadError, Workspace, content, program
 
 FORMAT = "lakehouse-approval/1"
 NOTEBOOKS = {".py": "# Databricks notebook source", ".sql": "-- Databricks notebook source",
@@ -81,7 +81,7 @@ def essence(name, data):
 def libraries(thing):
     """Every wheel or jar on this machine that the settings of a resource name."""
     if isinstance(thing, str):
-        remote = thing.startswith("/") and not os.path.exists(thing) or "@" in thing or re.match(r"\w+:", thing)
+        remote = thing.startswith("/") and not os.path.exists(thing) or "@" in thing or re.match(r"\w\w+:", thing)
         return {thing} if thing.endswith((".whl", ".jar")) and not remote else set()
     parts = thing.values() if isinstance(thing, dict) else thing if isinstance(thing, list) else ()
     return set().union(*map(libraries, parts))
@@ -283,7 +283,12 @@ def versions(project, name):
     lines = git(project, "log", "--format=", "--raw", "-m", "--full-history", "--no-abbrev", "--no-renames", "--",
                 name).decode().splitlines()
     blobs = dict.fromkeys(x for line in lines for x in line.split()[2:4] if set(x) != {"0"})
-    return [essence(name, git(project, "cat-file", "blob", blob)) for blob in blobs]
+    found = []
+    for blob in blobs:
+        data = git(project, "cat-file", "blob", blob)
+        # git can write a file with Windows line endings, and it is uploaded as it is on disk
+        found += [essence(name, data), essence(name, data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))]
+    return found
 
 
 class Report:
@@ -402,7 +407,7 @@ def plan(bundle, save):
 
 def approved(path, code):
     try:
-        with open(path) as file:
+        with open(path, encoding="utf-8") as file:
             old = json.load(file)
         if old["format"] != FORMAT:
             raise ValueError
@@ -421,14 +426,16 @@ def apply(bundle, old):
             json.dump(old["plan"], out)
         # The CLI replaces an edited dashboard only with --force. That also skips its check of the git branch,
         # which it made without --force for the plan that was just compared with the approved one.
-        command = ["databricks", "bundle", "deploy", "--plan", file, "--auto-approve", "--target", bundle.target,
+        command = [program("databricks"), "bundle", "deploy", "--plan", file, "--auto-approve", "--target", bundle.target,
                    *(["--force"] if any(map(edited, (old["plan"].get("plan") or {}).values())) else []),
                    *bundle.options, *(["--profile", bundle.profile] if bundle.profile else [])]
-        kept = {name: signal.signal(name, lambda *_: child.send_signal(signal.SIGINT))
+        # Windows gives Ctrl-C to the CLI itself, which is on the same console, and cannot pass on a signal.
+        kept = {name: signal.signal(name, lambda *_: os.name == "nt" or child.send_signal(signal.SIGINT))
                 for name in (signal.SIGINT, signal.SIGTERM)}
         try:
             child = subprocess.Popen(command, cwd=bundle.project, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, text=True, start_new_session=True)
+                                     stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
+                                     start_new_session=True)
             said, _ = child.communicate()
         finally:
             for name, handler in kept.items():

@@ -4,6 +4,7 @@
 Only the Databricks CLI is replaced. Its stand-in runs the uploaded runner here, with real pytest.
 """
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -13,7 +14,11 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
+
+from lakehouse_receipts.testing import source
+from tests import standin
 
 HERE = Path(__file__).resolve().parent
 PYTEST = importlib.util.find_spec("pytest")
@@ -28,12 +33,12 @@ class Project(unittest.TestCase):
         self.project, self.home = self.folder / "project", self.folder / "home"
         self.home.mkdir()
         self.git("init", "-q", str(self.project), where=self.folder)
-        self.environment = {"FORCE_COLOR": "1", **os.environ, "PATH": f"{HERE / 'bench'}{os.pathsep}{os.environ['PATH']}",
+        self.environment = {"FORCE_COLOR": "1", **os.environ, "PATH": f"{standin.folder(HERE / 'bench/databricks')}{os.pathsep}{os.environ['PATH']}",
                             "WORKSPACE_FOLDER": str(self.home), "PYTHON": sys.executable}
 
     def git(self, *arguments, where=None):
         return subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@example.com", "-c",
-                               "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c",
+                               "commit.gpgsign=false", "-c", "core.hooksPath=" + os.devnull, "-c",
                                "maintenance.auto=false", *arguments],
                               cwd=where or self.project, check=True, capture_output=True, text=True).stdout.strip()
 
@@ -51,9 +56,7 @@ class Project(unittest.TestCase):
     def start(self, *arguments, fault=""):
         return subprocess.Popen([sys.executable, "-m", "lakehouse_receipts", "test", "--project", str(self.project),
                                  *arguments], cwd=HERE.parent, env={**self.environment, "FAULT": fault},
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                # a shell starts background work with interrupts switched off
-                                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **standin.on_console())
 
     def call(self, *arguments, fault="", kept=False):
         process = self.start(*arguments, fault=fault)
@@ -219,8 +222,13 @@ def test_price(): assert PRICE == 2
 def test_files(): assert sorted(p for p in os.listdir('.') if p not in ('__pycache__', '.pytest_cache')) == ['src', 'test_a.py']
 """)
         self.write(commit=False, src__shop="PRICE = 2\n", secrets="KEY = 1\n")
-        (self.project / "link").symlink_to("/etc/hosts")
-        self.git("add", "link")
+        if standin.WINDOWS:  # git holds a link there as a text file with the address
+            (self.project / "link").write_text("/etc/hosts")
+            blob = self.git("hash-object", "-w", "link")
+            self.git("-c", "core.symlinks=false", "update-index", "--add", "--cacheinfo", f"120000,{blob},link")
+        else:
+            (self.project / "link").symlink_to("/etc/hosts")
+            self.git("add", "link")
         report, status = self.report()
         self.assertEqual((status, self.found(report)), (0, []))
         self.assertEqual((report["commit"], report["changed"], report["untracked"], report["left_out"]),
@@ -250,9 +258,15 @@ def test_files(): assert sorted(p for p in os.listdir('.') if p not in ('__pycac
 
     def test_a_script_stays_executable(self):
         self.write(**{"run.sh": "#!/bin/sh\n"})
-        (self.project / "run.sh").chmod(0o755)
+        if standin.WINDOWS:
+            self.git("update-index", "--chmod=+x", "run.sh")
+        else:
+            (self.project / "run.sh").chmod(0o755)
         self.write(test_a="import os\ndef test_x(): assert os.access('run.sh', os.X_OK)\n")
         self.assertEqual(self.report()[1], 0)
+        with zipfile.ZipFile(io.BytesIO(source(self.project)[0])) as archive:
+            modes = {i.filename: i.external_attr >> 16 & 0o777 for i in archive.infolist()}
+        self.assertEqual(modes, {"run.sh": 0o755, "test_a.py": 0o644})
 
     def test_the_request(self):
         self.write(test_a=PASSING)
@@ -362,12 +376,12 @@ class NoResult(Project):
         self.assertEqual((self.home / "cancelled").read_text(), "5")
 
     def test_an_interrupt_cancels_and_clears_away(self):
-        for name in (signal.SIGTERM, signal.SIGINT):
+        for name in (signal.SIGINT,) if standin.WINDOWS else (signal.SIGTERM, signal.SIGINT):
             process = self.start(fault="never ends")
             until = time.monotonic() + 20
             while not (self.home / "asked").exists() and time.monotonic() < until:
                 time.sleep(0.05)
-            process.send_signal(name)
+            standin.interrupt(process, name)
             _, err = process.communicate(timeout=30)
             self.assertEqual((process.returncode, "interrupted" in err), (2, True), err)
             self.assertEqual((self.home / "cancelled").read_text(), "5")

@@ -12,8 +12,8 @@ with open(os.environ["REQUESTS"], "a") as log:
     log.write(json.dumps({"arguments": arguments, "body": body}) + "\n")
 
 
-def say(answer):
-    print(json.dumps(answer))
+def say(answer):  # as UTF-8 on every system, like the real one
+    sys.stdout.buffer.write(json.dumps(answer, ensure_ascii=False).encode() + b"\n")
     sys.exit(0)
 
 

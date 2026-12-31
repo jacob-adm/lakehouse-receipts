@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 
 from lakehouse_receipts.inspect import ENDED, plain
-from lakehouse_receipts.workspace import ReadError, Workspace
+from lakehouse_receipts.workspace import ReadError, Workspace, program
 
 # The largest file the workspace import API takes is 10 MB, counted after base64 encoding.
 MOST_BYTES = 7_500_000
@@ -35,7 +35,7 @@ RULES = {
 
 def git(folder, *arguments):
     try:
-        done = subprocess.run(["git", "-C", str(folder), *arguments], capture_output=True)
+        done = subprocess.run([program("git"), "-C", str(folder), *arguments], capture_output=True)
     except OSError:
         raise ReadError("git is not on PATH") from None
     if done.returncode:
@@ -47,20 +47,25 @@ def git(folder, *arguments):
 def source(folder):
     """The files git tracks in `folder`, as they are on disk now: the archive and what to say about it."""
     folder = Path(folder)
-    names = sorted(set(git(folder, "ls-files", "-z").split(b"\0")) - {b""})
+    tracked = [line.partition(b"\t") for line in git(folder, "ls-files", "-s", "-z").split(b"\0") if line]
+    modes = {os.fsdecode(name): about.split()[0] for about, _, name in tracked}
     archive, sizes, left_out = io.BytesIO(), {}, []
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
-        for name in map(os.fsdecode, names):
+        for name in sorted(modes, key=os.fsencode):
             try:
                 mode = os.lstat(folder / name).st_mode
             except FileNotFoundError:
                 continue  # deleted but not committed, so it counts as a change below
-            if not stat.S_ISREG(mode):  # a link could lead out of the project
+            runs = mode & 0o100
+            if os.name == "nt":  # which has no such mark, and can hold a link as a small text file: git knows both
+                runs = modes[name] == b"100755"
+            if not stat.S_ISREG(mode) or os.name == "nt" and modes[name] == b"120000":
+                # a link could lead out of the project
                 left_out.append(name)
                 continue
             data = (folder / name).read_bytes()
             entry = zipfile.ZipInfo(name)  # a fixed date, so that equal files give an equal hash
-            entry.external_attr = (stat.S_IFREG | (0o755 if mode & 0o100 else 0o644)) << 16
+            entry.external_attr = (stat.S_IFREG | (0o755 if runs else 0o644)) << 16
             entry.compress_type = zipfile.ZIP_DEFLATED
             bundle.writestr(entry, data)
             sizes[name] = len(data)

@@ -331,6 +331,9 @@ def main(argv=None):
 
 
 def run():
+    for stream in (sys.stdout, sys.stderr):  # a name that the terminal's encoding does not have must not end the report
+        if stream:
+            stream.reconfigure(errors="backslashreplace")
     try:
         status = main()
         sys.stdout.flush()
