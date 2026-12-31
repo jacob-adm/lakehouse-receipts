@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests import standin
+
 HERE = Path(__file__).resolve().parent
 EMPTY = {"views": [], "functions": [], "queries": [], "dashboards": [], "jobs": []}
 
@@ -38,7 +40,7 @@ class Impact(unittest.TestCase):
         done = subprocess.run(
             [sys.executable, "-m", "lakehouse_receipts", "impact", *(arguments or ("main.shop.sales", "--drop", "price"))],
             cwd=HERE.parent, capture_output=True, text=True, timeout=60, env={
-                **os.environ, "PATH": f"{HERE / 'impact'}{os.pathsep}{os.environ['PATH']}",
+                **os.environ, "PATH": f"{standin.folder(HERE / 'impact/databricks')}{os.pathsep}{os.environ['PATH']}",
                 "WORKSPACE_FOLDER": str(self.home)})
         self.assertNotIn("Traceback", done.stderr)
         return done

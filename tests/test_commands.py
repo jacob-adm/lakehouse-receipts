@@ -14,6 +14,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+from lakehouse_receipts.workspace import program
+from tests import standin
 
 HERE = Path(__file__).resolve().parent
 RECORDED = json.loads((HERE / "recorded.json").read_text())
@@ -41,7 +45,6 @@ class Command(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.folder)
-        shutil.copy(HERE / "databricks", self.folder / "databricks")
         self.requests = self.folder / "requests"
 
     def call(self, scenario, *arguments):
@@ -50,7 +53,7 @@ class Command(unittest.TestCase):
                 history.insert(0, write(0, None, None, "CREATE TABLE", at=1))
         (self.folder / "scenario").write_text(json.dumps(scenario))
         self.requests.write_text("")
-        environment = {**os.environ, "PATH": f"{self.folder}{os.pathsep}{os.environ['PATH']}",
+        environment = {**os.environ, "PATH": f"{standin.folder(HERE / 'databricks')}{os.pathsep}{os.environ['PATH']}",
                        "SCENARIO": str(self.folder / "scenario"), "REQUESTS": str(self.requests)}
         environment.pop("DATABRICKS_WAREHOUSE_ID", None)
         done = subprocess.run([sys.executable, "-m", "lakehouse_receipts", *arguments], cwd=HERE.parent,
@@ -419,9 +422,9 @@ class Failures(Command):
         self.assertEqual((done.returncode, "was not understood" in done.stderr), (2, True))
 
     def test_a_databricks_that_cannot_be_started(self):
-        (self.folder / "databricks").chmod(0o600)
+        (self.folder / ("databricks.exe" if standin.WINDOWS else "databricks")).write_text("not a program")
         done = subprocess.run([sys.executable, "-m", "lakehouse_receipts", "repair", "7"], cwd=HERE.parent,
-                              env={"PATH": str(self.folder)}, capture_output=True, text=True)
+                              env={**os.environ, "PATH": str(self.folder)}, capture_output=True, text=True)
         self.assertEqual((done.returncode, "could not be started" in done.stderr), (2, True))
 
     def test_an_unknown_run_and_no_lineage_exit_2(self):
@@ -444,9 +447,29 @@ class Failures(Command):
         self.assertEqual(done.returncode, 2)
         self.assertIn("FAILED  system.access.table_lineage: no permission", done.stdout)
 
+    def test_names_outside_the_encoding_of_the_system(self):
+        scenario = {"runs": [job_run(("a", 71, 0, "FAILED"), run_name="Łódź ”x”")],
+                    "history": {"main.s.t": [write(1, "7", "71")]}, "changed": ["main.s.t"]}
+        with mock.patch.dict(os.environ, PYTHONIOENCODING="ascii"):
+            self.assertIn("Łódź ”x”", json.dumps(self.report(scenario, "repair", "7"), ensure_ascii=False))
+            done = self.call(scenario, "repair", "7")
+        self.assertEqual((done.returncode, "\\u0141" in done.stdout), (1, True), done.stderr)
+
+    @unittest.skipUnless(standin.WINDOWS, "only Windows looks for programs in the current folder")
+    def test_a_program_in_the_current_folder_is_not_started(self):
+        (self.folder / "databricks.exe").write_text("not the CLI")
+        with mock.patch.dict(os.environ, PATH=os.pathsep.join((".", ""))), self.assertRaises(FileNotFoundError):
+            here = os.getcwd()
+            self.addCleanup(os.chdir, here)
+            os.chdir(self.folder)
+            try:
+                program("databricks")
+            finally:
+                os.chdir(here)
+
     def test_no_databricks_cli(self):
         done = subprocess.run([sys.executable, "-m", "lakehouse_receipts", "repair", "7"], cwd=HERE.parent,
-                              env={"PATH": "/nonexistent"}, capture_output=True, text=True)
+                              env={**os.environ, "PATH": "/nonexistent"}, capture_output=True, text=True)
         self.assertEqual(done.returncode, 2)
         self.assertIn("not on PATH", done.stderr)
 
@@ -462,7 +485,8 @@ class Receipt(Command):
         self.assertEqual(paper, json.loads(done.stdout))
         self.assertEqual((paper["format"], paper["asked"]), ("lakehouse-receipt/1", {"command": "repair", "run_id": 7}))
         self.assertEqual((paper["runs"][0]["commit"], paper["runs"][0]["tables_checked"]), ("c" * 40, ["main.s.t"]))
-        self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+        if not standin.WINDOWS:  # a file there has the rights of its folder
+            self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
 
     def test_a_commit_that_is_not_recorded_is_unknown(self):
         scenario = copy.deepcopy(self.scenario)

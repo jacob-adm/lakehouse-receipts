@@ -6,8 +6,25 @@ import os
 import re
 import sqlite3
 import sys
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+
+def note(file, thing):
+    """Adds a line to a file. One program at a time: on Windows, lines that are added together get mixed."""
+    lock = f"{file}.lock"
+    for _ in range(500):
+        try:
+            os.mkdir(lock)
+            break
+        except OSError:
+            time.sleep(0.01)
+    with open(file, "a") as log:
+        log.write(json.dumps(thing) + "\n")
+    if os.path.isdir(lock):
+        os.rmdir(lock)
+
 
 home, arguments = Path(os.environ["WORKSPACE_FOLDER"]), sys.argv[1:]
 held = json.loads((home / "workspace.json").read_text())
@@ -77,8 +94,7 @@ if arguments[:2] == ["auth", "describe"]:
     say({"details": {"host": "https://example.cloud.databricks.com"}})
 if arguments[:2] == ["api", "post"] and arguments[2] == "/api/2.0/sql/statements":
     asked = json.loads(sys.stdin.read())
-    with open(home / "statements", "a") as log:
-        log.write(json.dumps(asked) + "\n")
+    note(home / "statements", asked)
     text, given = asked["statement"], {p["name"]: p.get("value") for p in asked["parameters"]}
     if text.startswith("EXPLAIN "):
         if limits(asked):

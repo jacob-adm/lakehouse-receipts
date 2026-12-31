@@ -21,6 +21,8 @@
   writes of successful iterations are not counted. Databricks does not record which iteration a retry belongs to. A repeat is
   reported when more failed attempts left rows than iterations ended failed.
 - **A job started by a Run Job task** is its own run. Check that run.
+- **On Windows only the tests were run**, with a stand-in for the Databricks CLI. The real CLI was not
+  tried there. It must be installed as `databricks.exe`.
 
 ## Limitations of `test`
 
@@ -91,3 +93,6 @@
 - What a test prints stays in the output of the run on Databricks. Its failure message, which can hold
   data, is also in the receipt.
 - Receipts name jobs, owners and tables. Keep them out of public places.
+- On macOS and Linux only you can read a new receipt or saved plan. On Windows it has the rights of the
+  folder it is in.
+- On Windows, git and the Databricks CLI are started only from a folder on PATH, not from the current one.

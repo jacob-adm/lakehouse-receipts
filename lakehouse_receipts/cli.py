@@ -4,8 +4,10 @@ import argparse
 import datetime
 import json
 import os
+import re
 import shlex
 import signal
+import subprocess
 import sys
 
 from lakehouse_receipts import __version__
@@ -152,12 +154,20 @@ def tests_text(paper):
     return "\n".join(lines)
 
 
+def quoted(word):
+    """A word as it is typed in a shell. The command prompt of Windows knows only double quotes."""
+    if os.name != "nt":
+        return shlex.quote(word)
+    return word if re.fullmatch(r"[\w:./\\~+=-]+", word) else '"' + subprocess.list2cmdline([" " + word])[2:]
+
+
 def approval(arguments, code):
     """The command that deploys the saved plan from the same folder. A variable can be a secret, so it is left open."""
     words = ["lakehouse-receipts", "deploy", arguments.save, "--approve", code]
     words += ["--project", arguments.project] if arguments.project != "." else []
     words += ["--profile", arguments.profile] if arguments.profile else []
-    return shlex.join(words) + "".join(f" --var {shlex.quote(v.partition('=')[0])}=..." for v in arguments.variables)
+    return " ".join(map(quoted, words)) + "".join(
+        f" --var {quoted(v.partition('=')[0])}=..." for v in arguments.variables)
 
 
 def plan_text(paper, arguments):
@@ -331,6 +341,9 @@ def main(argv=None):
 
 
 def run():
+    for stream in (sys.stdout, sys.stderr):  # a name that the terminal's encoding does not have must not end the report
+        if stream:
+            stream.reconfigure(errors="backslashreplace")
     try:
         status = main()
         sys.stdout.flush()

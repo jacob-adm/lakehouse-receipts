@@ -4,16 +4,20 @@
 Only the Databricks CLI is replaced. Its stand-in runs the uploaded runner here, with real pytest.
 """
 import importlib.util
+import io
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
+
+from lakehouse_receipts.testing import source
+from tests import standin
 
 HERE = Path(__file__).resolve().parent
 PYTEST = importlib.util.find_spec("pytest")
@@ -24,16 +28,16 @@ PASSING = "def test_one(): pass\ndef test_two(): pass\n"
 class Project(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.folder)
+        self.addCleanup(standin.remove, self.folder)
         self.project, self.home = self.folder / "project", self.folder / "home"
         self.home.mkdir()
         self.git("init", "-q", str(self.project), where=self.folder)
-        self.environment = {"FORCE_COLOR": "1", **os.environ, "PATH": f"{HERE / 'bench'}{os.pathsep}{os.environ['PATH']}",
+        self.environment = {"FORCE_COLOR": "1", **os.environ, "PATH": f"{standin.folder(HERE / 'bench/databricks')}{os.pathsep}{os.environ['PATH']}",
                             "WORKSPACE_FOLDER": str(self.home), "PYTHON": sys.executable}
 
     def git(self, *arguments, where=None):
         return subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@example.com", "-c",
-                               "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c",
+                               "commit.gpgsign=false", "-c", "core.hooksPath=" + os.devnull, "-c",
                                "maintenance.auto=false", *arguments],
                               cwd=where or self.project, check=True, capture_output=True, text=True).stdout.strip()
 
@@ -51,9 +55,7 @@ class Project(unittest.TestCase):
     def start(self, *arguments, fault=""):
         return subprocess.Popen([sys.executable, "-m", "lakehouse_receipts", "test", "--project", str(self.project),
                                  *arguments], cwd=HERE.parent, env={**self.environment, "FAULT": fault},
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                # a shell starts background work with interrupts switched off
-                                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **standin.on_console())
 
     def call(self, *arguments, fault="", kept=False):
         process = self.start(*arguments, fault=fault)
@@ -100,13 +102,14 @@ def test_fixed(): pass
 """)
         report, status = self.report()
         self.assertEqual(status, 1)
+        file = os.path.join("tests", "test_a.py")  # the stand-in runs pytest on this system
         self.assertEqual(self.found(report), [
-            ("test-failed", "tests/test_a.py:4 test_wrong: assert (1 + 1) == 3"),
-            ("test-error", "tests/test_a.py:5 test_bad: failed outside the test itself: RuntimeError: no table"),
-            ("test-skipped", "tests/test_a.py:6 test_later was skipped: later")])
+            ("test-failed", f"{file}:4 test_wrong: assert (1 + 1) == 3"),
+            ("test-error", f"{file}:5 test_bad: failed outside the test itself: RuntimeError: no table"),
+            ("test-skipped", f"{file}:6 test_later was skipped: later")])
         self.assertEqual(report["count"], {"passed": 1, "failed": 1, "error": 1, "skipped": 1, "xfailed": 1,
                                            "xpassed": 1, "not_run": 0})
-        self.assertEqual(report["findings"][0]["evidence"], {"path": "tests/test_a.py", "line": 4})
+        self.assertEqual(report["findings"][0]["evidence"], {"path": file, "line": 4})
 
     def test_a_failure_while_clearing_up_after_a_passed_test(self):
         self.write(test_a="import pytest\n@pytest.fixture\ndef f():\n    yield\n    assert 0\ndef test_x(f): pass\n")
@@ -219,8 +222,13 @@ def test_price(): assert PRICE == 2
 def test_files(): assert sorted(p for p in os.listdir('.') if p not in ('__pycache__', '.pytest_cache')) == ['src', 'test_a.py']
 """)
         self.write(commit=False, src__shop="PRICE = 2\n", secrets="KEY = 1\n")
-        (self.project / "link").symlink_to("/etc/hosts")
-        self.git("add", "link")
+        if standin.WINDOWS:  # git holds a link there as a text file with the address
+            (self.project / "link").write_text("/etc/hosts")
+            blob = self.git("hash-object", "-w", "link")
+            self.git("-c", "core.symlinks=false", "update-index", "--add", "--cacheinfo", f"120000,{blob},link")
+        else:
+            (self.project / "link").symlink_to("/etc/hosts")
+            self.git("add", "link")
         report, status = self.report()
         self.assertEqual((status, self.found(report)), (0, []))
         self.assertEqual((report["commit"], report["changed"], report["untracked"], report["left_out"]),
@@ -233,7 +241,7 @@ def test_files(): assert sorted(p for p in os.listdir('.') if p not in ('__pycac
         self.write(test_a=PASSING)
         self.write(commit=False, notes="x")
         self.assertEqual((self.report()[0]["changed"], self.report()[0]["untracked"]), (False, 1))
-        shutil.rmtree(self.project / ".git")
+        standin.remove(self.project / ".git")
         self.git("init", "-q")
         self.git("add", "test_a.py")
         report = self.report()[0]
@@ -250,9 +258,15 @@ def test_files(): assert sorted(p for p in os.listdir('.') if p not in ('__pycac
 
     def test_a_script_stays_executable(self):
         self.write(**{"run.sh": "#!/bin/sh\n"})
-        (self.project / "run.sh").chmod(0o755)
+        if standin.WINDOWS:
+            self.git("update-index", "--chmod=+x", "run.sh")
+        else:
+            (self.project / "run.sh").chmod(0o755)
         self.write(test_a="import os\ndef test_x(): assert os.access('run.sh', os.X_OK)\n")
         self.assertEqual(self.report()[1], 0)
+        with zipfile.ZipFile(io.BytesIO(source(self.project)[0])) as archive:
+            modes = {i.filename: i.external_attr >> 16 & 0o777 for i in archive.infolist()}
+        self.assertEqual(modes, {"run.sh": 0o755, "test_a.py": 0o644})
 
     def test_the_request(self):
         self.write(test_a=PASSING)
@@ -267,7 +281,7 @@ def test_files(): assert sorted(p for p in os.listdir('.') if p not in ('__pycac
     def test_a_folder_that_cannot_be_used(self):
         done = self.call()
         self.assertEqual((done.returncode, "git tracks no file" in done.stderr), (2, True))
-        shutil.rmtree(self.project / ".git")
+        standin.remove(self.project / ".git")
         done = self.call()
         self.assertEqual((done.returncode, "not a readable git repository" in done.stderr), (2, True))
         self.git("init", "-q")
@@ -362,18 +376,30 @@ class NoResult(Project):
         self.assertEqual((self.home / "cancelled").read_text(), "5")
 
     def test_an_interrupt_cancels_and_clears_away(self):
-        for name in (signal.SIGTERM, signal.SIGINT):
+        for name in (signal.SIGINT,) if standin.WINDOWS else (signal.SIGTERM, signal.SIGINT):
             process = self.start(fault="never ends")
             until = time.monotonic() + 20
             while not (self.home / "asked").exists() and time.monotonic() < until:
                 time.sleep(0.05)
-            process.send_signal(name)
+            standin.interrupt(process, name)
             _, err = process.communicate(timeout=30)
             self.assertEqual((process.returncode, "interrupted" in err), (2, True), err)
             self.assertEqual((self.home / "cancelled").read_text(), "5")
             self.assert_cleared()
             for file in ("asked", "cancelled"):
                 (self.home / file).unlink()
+
+    def test_a_second_interrupt_does_not_stop_the_clearing_away(self):
+        process = self.start(fault="never ends, slow to cancel")
+        for file in ("asked", "cancelling"):
+            until = time.monotonic() + 20
+            while not (self.home / file).exists() and time.monotonic() < until:
+                time.sleep(0.05)
+            standin.interrupt(process, signal.SIGINT)
+        _, err = process.communicate(timeout=30)
+        self.assertEqual((process.returncode, "may still be going" in err), (2, False), err)
+        self.assertEqual((self.home / "cancelled").read_text(), "5")
+        self.assert_cleared()
 
     def test_files_that_could_not_be_deleted_are_named(self):
         report, status = self.report(fault="delete", kept=True)

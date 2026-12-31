@@ -17,6 +17,10 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+from lakehouse_receipts.cli import quoted
+from lakehouse_receipts.deploying import essence, libraries, versions
+from tests import standin
+
 HERE = Path(__file__).resolve().parent
 JOB = {"jobs.night": {"name": "night", "runs": 1}}
 
@@ -24,7 +28,7 @@ JOB = {"jobs.night": {"name": "night", "runs": 1}}
 class Shop(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.folder)
+        self.addCleanup(standin.remove, self.folder)
         self.project, self.home, self.saved = (self.folder / x for x in ("project", "home", "saved.json"))
         self.project.mkdir()
         self.home.mkdir()
@@ -33,7 +37,7 @@ class Shop(unittest.TestCase):
 
     def git(self, *arguments):
         subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@example.com", "-c", "commit.gpgsign=false",
-                        "-c", "core.hooksPath=/dev/null", "-c", "maintenance.auto=false", *arguments],
+                        "-c", "core.hooksPath=" + os.devnull, "-c", "maintenance.auto=false", *arguments],
                        cwd=self.project, check=True, capture_output=True)
 
     def write(self, **files):
@@ -50,9 +54,9 @@ class Shop(unittest.TestCase):
     def start(self, *arguments, fault=""):
         return subprocess.Popen(
             [sys.executable, "-m", "lakehouse_receipts", *arguments, "--project", str(self.project)], cwd=HERE.parent,
-            env={**os.environ, "PATH": f"{HERE / 'bundle'}{os.pathsep}{os.environ['PATH']}",
+            env={**os.environ, "PATH": f"{standin.folder(HERE / 'bundle/databricks')}{os.pathsep}{os.environ['PATH']}",
                  "WORKSPACE_FOLDER": str(self.home), "FAULT": fault}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+            text=True, **standin.on_console())
 
     def call(self, *arguments, fault=""):
         process = self.start(*arguments, fault=fault)
@@ -101,7 +105,24 @@ class Plan(Shop):
         self.assertEqual((status, run["findings"], run["deployed"]), (0, [], False))
         self.assertEqual([(r["name"], r["action"]) for r in run["resources"]], [("jobs.night", "create")])
         self.assertEqual(run["files"], {"main.py": "new", "resources.json": "new"})
-        self.assertEqual(stat.S_IMODE(self.saved.stat().st_mode), 0o600)
+        if not standin.WINDOWS:  # a file there has the rights of its folder
+            self.assertEqual(stat.S_IMODE(self.saved.stat().st_mode), 0o600)
+
+    def test_a_version_from_git_with_windows_line_endings_is_no_edit(self):
+        self.deployed()
+        (self.home / "files/main.py").write_bytes(b"print(1)\r\n")
+        self.commit(**{"main.py": "print(2)\n"})
+        self.assertEqual(self.plan()[0]["findings"], [])
+        (self.home / "files/main.py").write_bytes(b"print(3)\r\n")
+        self.assertEqual([rule for rule, _ in self.found(self.plan()[0])], ["file-edited-in-workspace"])
+
+    def test_the_command_to_type_on_windows(self):
+        with mock.patch("os.name", "nt"):
+            typed = [quoted(w) for w in ("C:\\RUNNER~1\\p", "C:\\a b\\p.json", "C:\\a & b\\")]
+        self.assertEqual(typed, ["C:\\RUNNER~1\\p", '"C:\\a b\\p.json"', '"C:\\a & b\\\\"'])
+
+    def test_a_wheel_on_a_windows_drive_is_a_local_file(self):
+        self.assertEqual(libraries(["C:\\dist\\a.whl", "dbfs:/a.whl", "https://x/a.whl"]), {"C:\\dist\\a.whl"})
 
     def test_it_only_reads(self):
         self.plan()
@@ -118,9 +139,9 @@ class Plan(Shop):
         self.saved.unlink()
         text = self.call("plan", "--save", str(self.saved)).stdout
         self.assertIn("~   main.py: changed file", text)
-        self.assertIn(f"--approve {self.code} --project {self.project}", text)
+        self.assertIn(f"--approve {self.code} --project {quoted(str(self.project))}", text)
         text = self.call("plan", "--save", str(self.folder / "a b"), "--profile", "p", "--var", "key=s3cret").stdout
-        self.assertIn("a b' --approve", text)
+        self.assertIn(("a b\" " if standin.WINDOWS else "a b' ") + "--approve", text)
         self.assertIn("--profile p --var key=...", text)
         self.assertNotIn("s3cret", text)
 
@@ -221,7 +242,7 @@ class Plan(Shop):
         self.assertEqual([f["evidence"]["path"] for f in self.plan()[0]["findings"]], ["main.py"])
 
     def test_without_git_and_with_part_of_the_history(self):
-        shutil.rmtree(self.project / ".git")
+        standin.remove(self.project / ".git")
         done = self.call("plan")
         self.assertEqual((done.returncode, "not checked: no git commit" in done.stdout), (1, True))
         self.git("init", "-q")
@@ -395,14 +416,14 @@ class Deploy(Shop):
             self.home.mkdir()
 
     def test_an_interrupt_reaches_the_deployment(self):
-        for name in (signal.SIGTERM, signal.SIGINT):
+        for name in (signal.SIGINT,) if standin.WINDOWS else (signal.SIGTERM, signal.SIGINT):
             self.plan()
             process = self.start("deploy", str(self.saved), "--approve", self.code, fault="slow")
             until = time.monotonic() + 20
             while not (self.home / "deploying").exists() and time.monotonic() < until:
                 time.sleep(0.05)
             time.sleep(0.3)
-            process.send_signal(name)
+            standin.interrupt(process, name)
             _, err = process.communicate(timeout=15)
             self.assertEqual((process.returncode, "the lock was released" in err), (2, True), err)
             (self.home / "deploying").unlink()
@@ -413,6 +434,13 @@ class Contents(Shop):
         (self.project / "dist").mkdir(exist_ok=True)
         with zipfile.ZipFile(self.project / "dist/a.whl", "w") as archive:
             archive.writestr(zipfile.ZipInfo("a.py", (when, 1, 1, 0, 0, 0)), code)
+
+    def test_a_committed_wheel_is_not_read_with_other_line_endings(self):
+        self.wheel("print(1)\n", 2020)
+        self.git("add", "dist/a.whl")
+        self.git("commit", "-qm", "x")
+        data = (self.project / "dist/a.whl").read_bytes()
+        self.assertEqual(versions(self.project, "dist/a.whl"), [essence("dist/a.whl", data)])
 
     def test_a_rebuilt_wheel_is_the_same_until_its_content_changes(self):
         self.write(**{".gitignore": "dist/\n"})

@@ -20,6 +20,18 @@ class QueryError(ReadError):
     """Databricks refused a SQL statement, and says why."""
 
 
+def program(name):
+    """What to start for a program on PATH. Windows itself would first look in the current folder, which can be
+    a project from someone else."""
+    if os.name != "nt":
+        return name
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        file = os.path.join(folder.strip('"'), name + ".exe")
+        if os.path.isabs(file) and os.path.isfile(file):
+            return file
+    raise FileNotFoundError(name)
+
+
 def identifier(*parts):
     """A quoted SQL name. Table names come from the workspace, so they are never trusted."""
     return ".".join("`" + part.replace("`", "``") + "`" for part in parts)
@@ -35,17 +47,19 @@ class Workspace:
         self.profile = profile
         self.timeout = timeout
         self.ready_ones = set()
+        self.apart = 0  # how Windows starts the CLI: in a process group of its own, Ctrl-C does not reach it
         self._warehouse = warehouse or os.environ.get("DATABRICKS_WAREHOUSE_ID")
 
     def _cli(self, *arguments, body=None, cwd=None, lines=False):
-        command = ["databricks", *arguments, "--output", "json"]
+        command = [*arguments, "--output", "json"]
         if self.profile:
             command += ["--profile", self.profile]
         if body is not None:
             command += ["--json", "@-"]
         try:
-            done = subprocess.run(command, input="" if body is None else json.dumps(body),
-                                  capture_output=True, text=True, timeout=self.timeout, cwd=cwd)
+            done = subprocess.run([program("databricks"), *command], input="" if body is None else json.dumps(body),
+                                  capture_output=True, encoding="utf-8", errors="replace", timeout=self.timeout,
+                                  cwd=cwd, creationflags=self.apart)
         except FileNotFoundError:
             raise ReadError("the Databricks CLI (databricks) is not on PATH") from None
         except OSError as error:
