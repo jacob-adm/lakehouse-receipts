@@ -17,6 +17,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+from lakehouse_receipts.cli import quoted
 from lakehouse_receipts.deploying import essence, libraries, versions
 from tests import standin
 
@@ -115,6 +116,11 @@ class Plan(Shop):
         (self.home / "files/main.py").write_bytes(b"print(3)\r\n")
         self.assertEqual([rule for rule, _ in self.found(self.plan()[0])], ["file-edited-in-workspace"])
 
+    def test_the_command_to_type_on_windows(self):
+        with mock.patch("os.name", "nt"):
+            typed = [quoted(w) for w in ("C:\\RUNNER~1\\p", "C:\\a b\\p.json", "C:\\a & b\\")]
+        self.assertEqual(typed, ["C:\\RUNNER~1\\p", '"C:\\a b\\p.json"', '"C:\\a & b\\\\"'])
+
     def test_a_wheel_on_a_windows_drive_is_a_local_file(self):
         self.assertEqual(libraries(["C:\\dist\\a.whl", "dbfs:/a.whl", "https://x/a.whl"]), {"C:\\dist\\a.whl"})
 
@@ -133,9 +139,9 @@ class Plan(Shop):
         self.saved.unlink()
         text = self.call("plan", "--save", str(self.saved)).stdout
         self.assertIn("~   main.py: changed file", text)
-        self.assertIn(f"--approve {self.code} --project {self.project}", text)
+        self.assertIn(f"--approve {self.code} --project {quoted(str(self.project))}", text)
         text = self.call("plan", "--save", str(self.folder / "a b"), "--profile", "p", "--var", "key=s3cret").stdout
-        self.assertIn("a b' --approve", text)
+        self.assertIn(("a b\" " if standin.WINDOWS else "a b' ") + "--approve", text)
         self.assertIn("--profile p --var key=...", text)
         self.assertNotIn("s3cret", text)
 

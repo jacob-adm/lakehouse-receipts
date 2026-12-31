@@ -4,12 +4,28 @@ import json
 import os
 import re
 import sys
+import time
+
+
+def note(file, thing):
+    """Adds a line to a file. One program at a time: on Windows, lines that are added together get mixed."""
+    lock = f"{file}.lock"
+    for _ in range(500):
+        try:
+            os.mkdir(lock)
+            break
+        except OSError:
+            time.sleep(0.01)
+    with open(file, "a") as log:
+        log.write(json.dumps(thing) + "\n")
+    if os.path.isdir(lock):
+        os.rmdir(lock)
+
 
 scenario = json.load(open(os.environ["SCENARIO"]))
 arguments = sys.argv[1:]
 body = json.loads(sys.stdin.read()) if "@-" in arguments else None
-with open(os.environ["REQUESTS"], "a") as log:
-    log.write(json.dumps({"arguments": arguments, "body": body}) + "\n")
+note(os.environ["REQUESTS"], {"arguments": arguments, "body": body})
 
 
 def say(answer):  # as UTF-8 on every system, like the real one

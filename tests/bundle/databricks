@@ -8,13 +8,29 @@ import json
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+
+def note(file, thing):
+    """Adds a line to a file. One program at a time: on Windows, lines that are added together get mixed."""
+    lock = f"{file}.lock"
+    for _ in range(500):
+        try:
+            os.mkdir(lock)
+            break
+        except OSError:
+            time.sleep(0.01)
+    with open(file, "a") as log:
+        log.write(json.dumps(thing) + "\n")
+    if os.path.isdir(lock):
+        os.rmdir(lock)
+
+
 home, fault, arguments = Path(os.environ["WORKSPACE_FOLDER"]), os.environ.get("FAULT", ""), sys.argv[1:]
 ROOT = "/Users/ana@example.com/.bundle/shop"
-with open(home / "requests", "a") as log:
-    log.write(json.dumps(arguments) + "\n")
+note(home / "requests", arguments)
 memory = json.loads((home / "state.json").read_text()) if (home / "state.json").exists() else {
     "serial": 0, "state": {}, "remote": {}}
 
@@ -106,8 +122,7 @@ if arguments[:2] == ["auth", "describe"]:
     say({"details": {"host": "https://" + ("other" if fault == "other host" else "example") + ".cloud.databricks.com"}})
 if arguments[:2] == ["api", "post"] and arguments[2] == "/api/2.0/sql/statements":
     asked = json.loads(sys.stdin.read())
-    with open(home / "statements", "a") as log:
-        log.write(json.dumps(asked) + "\n")
+    note(home / "statements", asked)
     text, wrong = asked["statement"], None
     if fault == "no warehouse":
         fail("the warehouse was not found")
@@ -197,7 +212,6 @@ if what == "deploy" and "--auto-approve" in arguments:
                                           memory["state"] if k in ("dashboards.sales",)):
         fail('dashboard "sales" has been modified remotely')
     if fault == "slow":
-        import time
         (home / "deploying").touch()
         try:
             time.sleep(20)
