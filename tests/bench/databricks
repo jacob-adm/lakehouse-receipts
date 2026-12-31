@@ -64,7 +64,7 @@ if "/runs/get" in path:
         (home / "asked").touch()
         fail("connection reset")
     page = "https://example.cloud.databricks.com/?o=12#job/1/run/5"
-    if fault == "never ends":
+    if fault.startswith("never ends"):
         (home / "asked").touch()
         say({"run_id": 5, "run_page_url": page, "state": {"life_cycle_state": "RUNNING"}})
     task = json.loads((home / "body").read_text())["tasks"][0]["spark_python_task"]
@@ -85,6 +85,9 @@ if "/export" in path:
         fail("RESOURCE_DOES_NOT_EXIST: " + str(file))
     say({"content": base64.b64encode(file.read_bytes()).decode()})
 if path.endswith("/cancel"):
+    if fault == "never ends, slow to cancel":
+        (home / "cancelling").touch()
+        time.sleep(3)
     (home / "cancelled").write_text(str(body["run_id"]))
     say({})
 if path.endswith("/delete"):

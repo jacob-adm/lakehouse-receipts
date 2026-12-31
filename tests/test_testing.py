@@ -389,6 +389,18 @@ class NoResult(Project):
             for file in ("asked", "cancelled"):
                 (self.home / file).unlink()
 
+    def test_a_second_interrupt_does_not_stop_the_clearing_away(self):
+        process = self.start(fault="never ends, slow to cancel")
+        for file in ("asked", "cancelling"):
+            until = time.monotonic() + 20
+            while not (self.home / file).exists() and time.monotonic() < until:
+                time.sleep(0.05)
+            standin.interrupt(process, signal.SIGINT)
+        _, err = process.communicate(timeout=30)
+        self.assertEqual((process.returncode, "may still be going" in err), (2, False), err)
+        self.assertEqual((self.home / "cancelled").read_text(), "5")
+        self.assert_cleared()
+
     def test_files_that_could_not_be_deleted_are_named(self):
         report, status = self.report(fault="delete", kept=True)
         self.assertEqual((status, [r for r, _ in self.found(report)]), (1, ["not-cleaned-up"]))

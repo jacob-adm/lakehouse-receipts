@@ -286,8 +286,9 @@ def versions(project, name):
     found = []
     for blob in blobs:
         data = git(project, "cat-file", "blob", blob)
-        # git can write a file with Windows line endings, and it is uploaded as it is on disk
-        found += [essence(name, data), essence(name, data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))]
+        found.append(essence(name, data))
+        if b"\0" not in data:  # git can write a text with Windows line endings, and it is uploaded as it is on disk
+            found.append(essence(name, data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")))
     return found
 
 

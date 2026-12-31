@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from lakehouse_receipts.deploying import libraries
+from lakehouse_receipts.deploying import essence, libraries, versions
 from tests import standin
 
 HERE = Path(__file__).resolve().parent
@@ -428,6 +428,13 @@ class Contents(Shop):
         (self.project / "dist").mkdir(exist_ok=True)
         with zipfile.ZipFile(self.project / "dist/a.whl", "w") as archive:
             archive.writestr(zipfile.ZipInfo("a.py", (when, 1, 1, 0, 0, 0)), code)
+
+    def test_a_committed_wheel_is_not_read_with_other_line_endings(self):
+        self.wheel("print(1)\n", 2020)
+        self.git("add", "dist/a.whl")
+        self.git("commit", "-qm", "x")
+        data = (self.project / "dist/a.whl").read_bytes()
+        self.assertEqual(versions(self.project, "dist/a.whl"), [essence("dist/a.whl", data)])
 
     def test_a_rebuilt_wheel_is_the_same_until_its_content_changes(self):
         self.write(**{".gitignore": "dist/\n"})

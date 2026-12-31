@@ -47,6 +47,7 @@ class Workspace:
         self.profile = profile
         self.timeout = timeout
         self.ready_ones = set()
+        self.apart = 0  # how Windows starts the CLI: in a process group of its own, Ctrl-C does not reach it
         self._warehouse = warehouse or os.environ.get("DATABRICKS_WAREHOUSE_ID")
 
     def _cli(self, *arguments, body=None, cwd=None, lines=False):
@@ -58,7 +59,7 @@ class Workspace:
         try:
             done = subprocess.run([program("databricks"), *command], input="" if body is None else json.dumps(body),
                                   capture_output=True, encoding="utf-8", errors="replace", timeout=self.timeout,
-                                  cwd=cwd)
+                                  cwd=cwd, creationflags=self.apart)
         except FileNotFoundError:
             raise ReadError("the Databricks CLI (databricks) is not on PATH") from None
         except OSError as error:

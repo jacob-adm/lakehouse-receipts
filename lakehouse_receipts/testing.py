@@ -153,6 +153,7 @@ class Bench(Workspace):
         finally:
             for name in (signal.SIGINT, signal.SIGTERM):  # a second one must not stop the clearing away
                 signal.signal(name, signal.SIG_IGN)
+            self.apart = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             if submitted and not ended:
                 try:  # the token makes this the same run, if the first answer never arrived
                     run_id = run_id or self.post("/api/2.2/jobs/runs/submit", body)["run_id"]
