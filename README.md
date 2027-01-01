@@ -11,6 +11,7 @@ Check before you change something on Databricks, and keep the proof.
 | deploy a bundle | What changes, what would be lost, and does every chart still work? | `plan` |
 | let it go live | Is it still what was approved? | `deploy` |
 | rename or drop a column | Which views, functions, queries and dashboards stop working? | `impact` |
+| replace or copy a table | Is hidden data still hidden afterwards? | `masks` |
 
 `sweep` looks for damage already done: every recent run that wrote its rows twice. Each command can
 leave a receipt, a JSON file that says what was checked and what was not.
@@ -36,6 +37,9 @@ Each of these was measured on a trial workspace:
   four. `impact` tests the SQL itself. After a real rename it had named all 24 views, functions and
   queries that broke. It cannot read notebooks, and says how many jobs use them.
   [Changing a table](https://github.com/jacob-adm/lakehouse-receipts/blob/main/docs/other-tools.md#changing-a-table)
+- **A change can expose hidden data without a warning.** Of 12 changes to tables with a row filter and a
+  column mask, 5 let a user without admin rights read what was hidden, such as replacing a table with the
+  masked column renamed. Each ended without a message, and an admin sees no difference. `masks` named all 5.
 
 It prints the same result format, `audit-result/1`, as the
 [suite-gate](https://github.com/jacob-adm/suite-gate) audit tools, and suite-gate can check it.
@@ -136,6 +140,9 @@ and deploy it.
 explain each one with a stand-in for the changed table. Nothing is created and no data is read. What
 reads something that breaks is reported too, and what fails already is kept apart.
 
+`masks` saves the row filters and column masks of a schema or catalog before a change, and compares them
+afterwards. It names tables that lost one, copies without them, and functions that changed. It reads no data.
+
 ## Commands
 
 ```text
@@ -145,6 +152,7 @@ lakehouse-receipts test [PATH]... [--install ARGUMENTS]...           do the test
 lakehouse-receipts plan [--target NAME] [--save FILE]                what would a bundle deployment change?
 lakehouse-receipts deploy FILE --approve CODE                        deploy that plan, if nothing changed since
 lakehouse-receipts impact TABLE [--drop COLUMN] [--rename OLD=NEW]   what breaks when columns change?
+lakehouse-receipts masks CATALOG[.SCHEMA] --save FILE | --since FILE did a change expose hidden data?
 lakehouse-receipts access                                            test each permission the checks need
 ```
 

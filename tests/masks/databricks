@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Stands in for the Databricks CLI when `masks` runs. SQLite holds the information_schema and runs the real
+SQL. The file workspace.json holds the tables, functions and policies."""
+import json
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+home, arguments = Path(os.environ["WORKSPACE_FOLDER"]), sys.argv[1:]
+held = json.loads((home / "workspace.json").read_text())
+
+
+def say(answer):
+    print(json.dumps(answer))
+    sys.exit(0)
+
+
+if arguments[:2] == ["auth", "describe"]:
+    say({"details": {"host": held.get("host", "https://example.cloud.databricks.com")}})
+if arguments[:3] == ["api", "get", "/api/2.0/sql/warehouses"]:
+    say({"warehouses": [{"id": "w1", "name": "small"}]})
+if arguments[:3] != ["api", "post", "/api/2.0/sql/statements"]:
+    sys.exit("Error: unexpected request " + json.dumps(arguments))
+asked = json.loads(sys.stdin.read())
+with open(home / "statements", "a") as log:
+    log.write(asked["statement"] + "\n")
+base = sqlite3.connect(":memory:")
+base.row_factory = sqlite3.Row
+base.create_function("concat", -1, lambda *parts: "".join(parts))
+AT = "table_catalog, table_schema, table_name"
+for name, columns in {"tables": f"{AT}, table_type", "columns": f"{AT}, column_name, full_data_type",
+                      "column_masks": f"{AT}, column_name, mask_name, using_columns",
+                      "row_filters": f"{AT}, filter_name, target_columns",
+                      "routines": "specific_catalog, specific_schema, routine_name, routine_definition",
+                      "abac_policy_definitions": "catalog_name, schema_name"}.items():
+    base.execute(f"CREATE TABLE {name} ({columns})")
+
+
+def add(name, *values):
+    base.execute(f"INSERT INTO {name} VALUES ({', '.join('?' * len(values))})", values)
+
+
+for name, t in held["tables"].items():
+    at = name.split(".")
+    add("tables", *at, t.get("kind", "MANAGED"))
+    for column, kind in t["columns"].items():
+        add("columns", *at, column, kind)
+    for column, function in t.get("masks", {}).items():
+        add("column_masks", *at, column, function, t.get("using"))
+    if t.get("filter"):
+        add("row_filters", *at, t["filter"], t.get("on", "region"))
+for name, text in held["functions"].items():
+    add("routines", *name.split("."), text)
+for policy in held.get("policies", []):
+    add("abac_policy_definitions", *policy)
+if held.get("refuse") and held["refuse"] in asked["statement"]:
+    say({"statement_id": "1", "status": {"state": "FAILED", "error": {"message": "[INSUFFICIENT_PERMISSIONS] no SELECT"}}})
+found = base.execute(asked["statement"].replace("system.information_schema.", ""),
+                     {p["name"]: p["value"] for p in asked["parameters"]})
+names = [c[0] for c in found.description]
+say({"statement_id": "1", "status": {"state": "SUCCEEDED"}, "manifest": {"schema": {"columns": [{"name": n} for n in names]}},
+     "result": {"data_array": [list(row) for row in found]}})

@@ -72,9 +72,25 @@
 - Alerts with a query of their own, Genie spaces and tools outside Databricks are not looked at.
 - Tried on one trial workspace with about 30 objects.
 
+## Limitations of `masks`
+
+- **It compares what is set, not what a person can read.** Grants are not looked at. To be certain, read the
+  table as a user without admin rights.
+- **Run it as an admin.** Databricks lists only tables and functions that you may see, and says nothing about the rest.
+- **A copy is found by its column names.** One with other names, with few of a filtered table's columns, or in a
+  schema or catalog that was not compared, is not found. A new column of another type is not either. Nor are
+  new rows in a table that had the same columns without protection before, or that keeps a filter of its own.
+- **A copy with another mask or filter is compared with the protected table whose columns it resembles most.**
+  If that is not the table it was made from, a weaker mask or filter can pass.
+- **A changed function is named, not judged.** Tables and functions that it reads are not compared.
+- **Policies are counted, not compared** (`CREATE POLICY`). If there are or were any, the exit status is not 0.
+- It knows two moments. A table that was open in between is not noticed.
+- Tried on one trial workspace with 14 small tables. DataFrame writes, materialized views and streaming
+  tables were not tried.
+
 ## Security
 
-- `repair`, `sweep`, `plan`, `impact` and `access` send only GET requests and SQL statements that start with SELECT
+- `repair`, `sweep`, `plan`, `impact`, `masks` and `access` send only GET requests and SQL statements that start with SELECT
   or EXPLAIN, and
   the tests check every request. Queries run as you, and appear in the query history.
 - It stores no credentials. The Databricks CLI holds the sign-in.
