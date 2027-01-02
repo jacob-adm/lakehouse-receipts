@@ -46,6 +46,14 @@ lakehouse-receipts impact CATALOG.SCHEMA.TABLE --rename OLD=NEW --audit-json
 Run it before you write a statement that drops or renames a column. Report each `would-break` with its
 owner, and what was not checked: notebooks are never covered.
 
+```sh
+lakehouse-receipts masks CATALOG.SCHEMA --save before.json
+lakehouse-receipts masks CATALOG.SCHEMA --since before.json --audit-json
+```
+
+Run the first before and the second after you replace, copy or recreate tables that have row filters or column
+masks. Report each finding, and do not repair it on your own decision: a person decides who may see the data.
+
 ## Verify
 
 ```sh

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lakehouse-receipts"
 version = "0.5.0"
-description = "Checks Databricks job runs before and after repair, runs tests on Databricks, deploys only what was approved, names what a table change would break, and leaves a receipt for each check."
+description = "Checks Databricks job runs before and after repair, runs tests on Databricks, deploys only what was approved, names what a table change would break or expose, and leaves a receipt for each check."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "Apache-2.0"

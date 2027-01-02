@@ -14,6 +14,7 @@ from lakehouse_receipts import __version__
 from lakehouse_receipts.deploying import Bundle, deploy, keep_out, plan
 from lakehouse_receipts.impact import Impact
 from lakehouse_receipts.inspect import Inspector, plain
+from lakehouse_receipts.masks import Masks
 from lakehouse_receipts.runner import SIGN_IN
 from lakehouse_receipts.testing import Bench, test
 from lakehouse_receipts.workspace import ReadError, Workspace
@@ -32,6 +33,13 @@ def table_name(text):
     return parts
 
 
+def place_name(text):
+    parts = tuple(text.lower().split("."))
+    if len(parts) > 2 or not all(parts):
+        raise argparse.ArgumentTypeError("must be catalog or catalog.schema")
+    return parts
+
+
 def renamed(text):
     old, _, new = text.partition("=")
     if not old or not new:
@@ -42,8 +50,8 @@ def renamed(text):
 def parser():
     top = argparse.ArgumentParser(prog="lakehouse-receipts", description="Checks Databricks job runs before and "
                                   "after repair, runs tests on Databricks, deploys only "
-                                  "what was approved, names what a table change would break, and leaves "
-                                  "a receipt for each check.")
+                                  "what was approved, names what a table change would break or expose, and "
+                                  "leaves a receipt for each check.")
     top.add_argument("--version", action="version", version=f"lakehouse-receipts {__version__}")
     commands = top.add_subparsers(dest="command", required=True)
     shared = argparse.ArgumentParser(add_help=False)
@@ -100,6 +108,13 @@ def parser():
     planned.add_argument("--drop", action="append", default=[], metavar="COLUMN", help="a column to drop; repeatable")
     planned.add_argument("--rename", action="append", default=[], type=renamed, metavar="OLD=NEW",
                          help="a column to rename; repeatable")
+    guards = commands.add_parser("masks", parents=[shared, results], help="did a change remove a row filter or column mask?",
+                                 description="Saves the row filters and column masks before a change, and names what has "
+                                 "lost its protection after it. It changes nothing and reads no data.")
+    guards.add_argument("place", type=place_name, metavar="CATALOG[.SCHEMA]")
+    when = guards.add_mutually_exclusive_group(required=True)
+    when.add_argument("--save", metavar="FILE", help="save the state to a new file, before the change")
+    when.add_argument("--since", metavar="FILE", help="compare with a saved state, after the change")
     commands.add_parser("access", parents=[shared], help="test each permission the checks need")
     return top
 
@@ -108,7 +123,7 @@ def receipt(arguments, host, reports, notes, errors):
     findings = [f for r in reports for f in r["findings"]]
     asked = {"command": arguments.command}
     for name in ("run_id", "days", "limit", "paths", "install", "keyword", "marker", "environment", "minutes",
-                 "allow_skipped", "target", "save", "saved", "approve", "drop", "rename"):
+                 "allow_skipped", "target", "save", "saved", "approve", "drop", "rename", "since"):
         if hasattr(arguments, name):
             asked[name] = getattr(arguments, name)
     if asked.get("install"):
@@ -117,6 +132,8 @@ def receipt(arguments, host, reports, notes, errors):
         asked["tables"] = [".".join(t) for t in arguments.table]
     if getattr(arguments, "changed", None):
         asked["table"] = ".".join(arguments.changed)
+    if getattr(arguments, "place", None):
+        asked["place"] = ".".join(arguments.place)
     return {"format": "lakehouse-receipt/1", "tool": {"name": "lakehouse-receipts", "version": __version__},
             "created": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "workspace": plain(host), "asked": asked,
@@ -215,6 +232,19 @@ def impact_text(paper):
     return "\n".join(lines + [f"  not checked: {n}" for n in paper["not_checked"]])
 
 
+def masks_text(paper):
+    lines = []
+    for run in paper["runs"]:
+        count = ", ".join(f"{n} {k[:-1] if n == 1 else k}" for k, n in run["checked"].items())
+        lines.append(f"{run['place']}: {count}")
+        lines += [f"  {f['severity']:<6} {f['message']}" for f in run["findings"]]
+        if "saved" in run:
+            lines.append(f"  saved to {run['saved']}; after the change, compare with --since")
+        elif all(f["severity"] == "info" for f in run["findings"]):
+            lines.append("  nothing that was checked has lost its protection")
+    return "\n".join(lines + [f"  not checked: {n}" for n in paper["not_checked"]])
+
+
 def text(paper):
     lines, sweep = [], paper["asked"]["command"] == "sweep"
     for run in paper["runs"]:
@@ -288,7 +318,7 @@ def main(argv=None):
             receipt_file, arguments.receipt = arguments.receipt, None
             keep_out(workspace.base, receipt_file)
             arguments.receipt = receipt_file
-        if getattr(arguments, "save", None):
+        if bundling and getattr(arguments, "save", None):
             keep_out(workspace.base, arguments.save)
         host = "unknown" if bundling else workspace.host()
         inspector = Inspector(workspace)
@@ -305,6 +335,10 @@ def main(argv=None):
         elif arguments.command == "impact":
             impact = Impact(workspace)
             reports, notes = [impact.run(arguments.changed, arguments.drop, arguments.rename)], impact.notes
+        elif arguments.command == "masks":
+            masks = Masks(workspace, arguments.place)
+            notes = masks.notes
+            reports = [masks.save(arguments.save) if arguments.save else masks.compare(arguments.since)]
         elif arguments.command == "repair":
             reports = [inspector.run(arguments.run_id, arguments.table)]
         else:
@@ -333,8 +367,8 @@ def main(argv=None):
     if arguments.json or arguments.audit_json:
         print(json.dumps(audit(paper) if arguments.audit_json else paper, indent=2))
     elif not errors:
-        print(plan_text(paper, arguments) if bundling else (tests_text if testing else impact_text
-                                                              if arguments.command == "impact" else text)(paper))
+        print(plan_text(paper, arguments) if bundling else {"test": tests_text, "impact": impact_text, "masks": masks_text}.get(
+            arguments.command, text)(paper))
     for error in paper["errors"]:
         print(f"lakehouse-receipts: {error}", file=sys.stderr)
     return paper["exit"]

@@ -6,7 +6,7 @@ Every command signs in through the Databricks CLI. `test` uploads files and star
 | Option | Meaning |
 |:--|:--|
 | `--profile NAME` | Databricks CLI profile. Default: the CLI's own default. |
-| `--warehouse ID` | SQL warehouse for the queries of `repair`, `sweep`, `access` and `impact`. Default: `DATABRICKS_WAREHOUSE_ID`, or the only one there is. |
+| `--warehouse ID` | SQL warehouse for the queries of `repair`, `sweep`, `access`, `impact` and `masks`. Default: `DATABRICKS_WAREHOUSE_ID`, or the only one there is. |
 
 All but `access` also take:
 
@@ -123,6 +123,34 @@ working if the columns were changed. It changes nothing.
 Exit status 0 means that nothing would break and nothing was left out. A workspace that has jobs with
 notebooks therefore gives 1.
 
+## masks
+
+`lakehouse-receipts masks CATALOG.SCHEMA` or `masks CATALOG` tells whether a change removed a row filter or a
+column mask. Run it twice:
+
+```sh
+lakehouse-receipts masks main.shop --save before.json
+# make the change: run the job, dbt or the SQL
+lakehouse-receipts masks main.shop --since before.json
+```
+
+| Option | Meaning |
+|:--|:--|
+| `--save FILE` | Save the state to a new file, readable by you only (on Windows, by whoever may read the folder). It holds names and the text of the mask and filter functions, no data. |
+| `--since FILE` | Compare with that state. |
+
+It names
+
+1. a table without the filter or a mask it had, also if the masked column has another name now,
+2. a table that is new, was a view or has new columns, if one of those columns has the name of a masked one and
+   no mask, or if the table now has at least half of the columns of a filtered one and no filter,
+3. a new column without a mask in a table that has masks, if it has the type of a masked column,
+4. a mask or filter that is another function now, also on a copy, or whose function was changed.
+
+Views are not judged, because a view reads its tables as the person who asks. A protected table that is gone is
+mentioned, and does not change the exit status. `plan` cannot do this: a bundle deployment does not run the SQL
+that replaces or copies a table.
+
 ## access
 
 Tests the sign-in, the warehouse and each permission, and exits 2 if one is missing. Databricks
@@ -157,6 +185,13 @@ lists only the job runs you may view, so seeing none counts as missing.
 | `dashboard-empty` | medium | A dataset of a dashboard returns no rows. |
 | `would-break` | high | A view, function, saved query or dashboard would stop working after the planned change. |
 | `already-broken` | low | Something that names the table does not work today. |
+| `mask-lost` | high | A column has no mask any more, or was replaced by a new column without one. |
+| `filter-lost` | high | A table has no row filter any more. |
+| `copy-not-protected` | high | A table now has all columns of a protected one, and lacks its filter or a mask. |
+| `guard-changed` | medium | A mask or filter is another function now, or the text of its function was changed. |
+| `new-column-not-masked` | medium | A table with masks has a new column of the same type without one. |
+| `similar-not-protected` | medium | A table now has a column that is masked in another table, or half of the columns of a filtered one, without that protection. |
+| `protected-table-gone` | info | A table with a filter or mask is gone, renamed or no longer visible. |
 | `resource-renamed` | medium | A resource gets another name or id. |
 | `workspace-change-overwritten` | medium | A setting was changed in the workspace, and the deployment replaces it. |
 | `file-edited-in-workspace` | medium | A file in the workspace is not a version from git, and the deployment replaces it. |
@@ -195,5 +230,7 @@ A run of `plan` or `deploy` has `target`, `commit`, `code`, `deployed`, `resourc
 `files` (each `new`, `changed`, `deleted` or `same`) and `built`.
 
 A run of `impact` has `table`, `change` and `checked`, the number of things looked at.
+
+A run of `masks` has `place`, `checked`, and `saved` or `compared_with`, the name of the file.
 
 A receipt records what the tool saw. It is not signed.
